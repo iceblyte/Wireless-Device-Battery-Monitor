@@ -45,7 +45,9 @@ reported by the GitHub API before extracting it; no signing key is needed.
 1. Make sure the working tree is clean, on `main`, and that there are no local build artifacts
    tracked (`BatteryHub.exe`, `build/`, `dist/`, `third_party/` are ignored build outputs).
 2. Build, test and package as shown above. Run `powershell -File scripts\package-portable.ps1 -Version 1.1.5`
-   and check the three files exist under `dist\`.
+   and check the three files exist under `dist\`. To run the same build and packaging on GitHub, trigger
+   the fork workflow manually: `gh workflow run build.yml --repo iceblyte/Wireless-Device-Battery-Monitor --ref main`
+   (push events on this fork do not start the workflow automatically).
 3. Write the release notes to a file (for example `..\notes\batteryhub-v1.1.5.md`). Mention
    portable/Scoop changes, any data migration, and the HeadsetControl source archive.
 4. Publish the release in `iceblyte/portable-releases`:
@@ -63,9 +65,10 @@ reported by the GitHub API before extracting it; no signing key is needed.
    The release is published immediately (not left as a draft). The repository's `verify-release.yml`
    workflow runs `sha256sum -c SHA256SUMS.txt` against the published zip and source archive.
 
-5. Update `portable-releases`: add `apps/batteryhub/PROVENANCE.md` and add a BatteryHub row to the
-   application tables in `README.md` and `README.zh-CN.md` (alphabetical order, between Arke and
-   BokeCat). Commit with `docs(batteryhub): add v1.1.5 portable provenance and entry` and push.
+5. Update `portable-releases`: add `apps/batteryhub/PROVENANCE.md` (record the upstream commit,
+   build commit, build environment, asset hashes and local verification) and add a BatteryHub row to
+   the application tables in `README.md` and `README.zh-CN.md` (alphabetical order, between Arke and
+   BongoCat). Commit with `docs(batteryhub): add v1.1.5 portable provenance and entry` and push.
 6. Update `scoop-bucket/bucket/batteryhub.json`:
    - `version` to `1.1.5`
    - `url` to `https://github.com/iceblyte/portable-releases/releases/download/batteryhub-v1.1.5/batteryhub-v1.1.5-windows-x64.zip`
@@ -77,6 +80,8 @@ reported by the GitHub API before extracting it; no signing key is needed.
      `SHA256SUMS.txt`
 
    Commit with `feat(batteryhub): add manifest for v1.1.5` and push.
+   Keep the copy of the manifest in the fork at `bucket/batteryhub.json` in sync with the same
+   change (`chore(bucket): point batteryhub manifest at portable-releases`).
 7. Verify from a clean Windows account or machine:
 
    ```powershell
@@ -88,13 +93,15 @@ reported by the GitHub API before extracting it; no signing key is needed.
 
    Start BatteryHub and check that `settings.ini`, `status.json`, history and other data files are
    created under `persist\batteryhub\data`. Check the update menu says `scoop update batteryhub`.
-   Uninstall and confirm the Startup shortcut is removed. Also test a portable copy from a temporary
-   folder: `data\` appears next to `BatteryHub.exe`, and nothing is written to `HKCU\Software\WirelessBattery`
-   or the `Run` key.
+   Uninstall and confirm the Scoop Apps shortcut and optional Startup shortcut are removed while
+   persisted data stays in `persist\batteryhub\data`. Also test a portable copy from a temporary
+   folder: `data\` appears next to `BatteryHub.exe`, and nothing is written to
+   `HKCU\Software\WirelessBattery` or the `Run` key. Finally run the `verify-release` workflow for the
+   new tag and confirm it reports success.
 
 ## If a release is wrong
 
 Delete the release and its tag in `portable-releases` (`gh release delete batteryhub-v1.1.5 --yes`
-and delete the tag), keep the Scoop manifest at the last working version, and publish a new patch
-version. Never re-upload different files under the same tag: clients compare the SHA-256 with the
+and delete the tag), delete the fork tag if needed, keep the Scoop manifest at the last working
+version, and publish a new patch version. Never re-upload different files under the same tag: clients compare the SHA-256 with the
 release list they already fetched.

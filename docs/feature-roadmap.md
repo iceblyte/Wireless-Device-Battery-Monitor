@@ -22,7 +22,7 @@
 | **Height on the taskbar** | ±5/10/15 px presets plus 10 px steps up to 40 px. | |
 | **Sits beside other taskbar widgets** | Detects third-party widgets (network or CPU meters, iCUE) and sits left of them instead of on top. | |
 | **No-room fallback chain** | Not enough room → switches to ring style → hides on that taskbar → tray icons when no taskbar has room, then comes back. | |
-| **Widget inside the notification area** | Opt-in registry setting. | |
+| **Widget inside the notification area** | Opt-in setting in `data\settings.ini` (stored in the app's portable data folder, not the registry). | |
 | **Windows 11 style context menu** | An owner-drawn menu like Windows 11's, with dark/light and icons on every item. | |
 
 ## New widgets

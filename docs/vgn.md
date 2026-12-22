@@ -12,8 +12,8 @@ command is ever sent.
 
 ## Connection
 
-All VGN talking is plain HID — the installer contains no driver (`.sys`/`.inf`), only an
-`elevate.exe`. **The level is only reported over the 2.4 GHz link**: on a USB cable these models
+All VGN talking is plain HID — the portable build contains no driver (`.sys`/`.inf`), only an
+`elevate.exe` helper. **The level is only reported over the 2.4 GHz link**: on a USB cable these models
 answer nothing, so the driver reports nothing for a cable. The table still lists the cable ids so
 the product is recognised and claimed rather than half-reported by a generic fallback; Bluetooth
 is not supported by the vendor client at all.

@@ -78,9 +78,10 @@ changes, balloons, toasts or automatic dialogs. Device polling runs separately f
 
 Build version and channel are shared by C++ and the Windows resource through generated
 `build/version.h`. Use `make VERSION=1.2.3 CHANNEL=test` or `build.bat 1.2.3 test` for local
-testing; `dev` is the default and `stable` enables official release checks. Version components
-must fit 0..65535. Only the official repository's release-tag workflow selects stable
-automatically. Do not turn a fork build into an official update channel accidentally.
+testing; `dev` is the default and `stable` enables release update checks. Version components
+must fit 0..65535. In this fork, tags named `batteryhub-v<version>` and manual builds with
+`CHANNEL=stable` enable update checks; local and pull-request builds default to `dev`. Update
+checks target `iceblyte/portable-releases`, so do not point them at another channel accidentally.
 
 Run `make test VERSION=1.2.3 CHANNEL=test` for existing device tests plus strict release parsing,
 version ordering, check scheduling, real SHA-256 file checks, argument quoting and helper guards.
@@ -88,10 +89,11 @@ Updater regressions also cover cancellation at download completion, dialog guard
 to configure HTTP timeouts/redirect restrictions. The Windows test includes the implementations,
 following the existing Linux backend test pattern, and substitutes HTTP sending so these tests
 cannot contact GitHub. No test-only controller entry points are added to production.
-Individual targets are `make test-update-core` and `make test-update-win`. Native updater tests
-link the application resource to activate Common Controls v6. Tests use local data and do not
-download, elevate, install or change the user's startup settings. The application's production
-endpoint cannot be overridden for tests.
+Individual targets are `make test-update-core`, `make test-update-win`, `make test-settings-store`,
+`make test-zip-archive` and `make test-autostart`. Native updater and autostart tests link the
+application resource and `-luuid` (for `IShellLinkW`) and use temporary `%APPDATA%`/data folders.
+Tests use local data and do not download, elevate, install or change the user's real startup
+settings. The application's production endpoint cannot be overridden for tests.
 
 Before packaging, run
 `powershell -NoProfile -File scripts/verify-windows-version.ps1 -ExpectedVersion 1.2.3`.

@@ -2,6 +2,9 @@
 
 *Formerly **Wireless Battery**. Version 1.1.0 renamed the app; an update keeps your settings, startup choice and battery history.*
 
+> **Portable + Scoop fork.** This repository ([`iceblyte/Wireless-Device-Battery-Monitor`](https://github.com/iceblyte/Wireless-Device-Battery-Monitor)) is a fork of [`krisgfx9/Wireless-Device-Battery-Monitor`](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). It drops the Windows installer and MSIX package, keeps all data inside a `data` folder next to the executable, uses a Startup-folder shortcut for **Start with Windows** (no registry writes), updates portable copies from [`iceblyte/portable-releases`](https://github.com/iceblyte/portable-releases), and is packaged for [Scoop](https://scoop.sh) through [`iceblyte/scoop-bucket`](https://github.com/iceblyte/scoop-bucket).
+
+[![Latest release](https://img.shields.io/github/v/release/iceblyte/portable-releases?filter=batteryhub-v*&style=flat&label=latest%20release)](https://github.com/iceblyte/portable-releases/releases)
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/krisgfx)
 [![Donate with PayPal](https://img.shields.io/badge/PayPal-Donate-00457C?logo=paypal&logoColor=white)](https://www.paypal.com/paypalme/krisgfx)
 [![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/krisgfx9)
@@ -21,7 +24,7 @@ Battery levels of your wireless mouse, headset, keyboard and controller, right o
 >
 > **Like it?** BatteryHub is free and open source. If it saves you a trip into vendor software, you can support it on [Ko-fi](https://ko-fi.com/krisgfx), [PayPal](https://www.paypal.com/paypalme/krisgfx) or [GitHub Sponsors](https://github.com/sponsors/krisgfx9). It helps me keep my apps free alongside my studies. Not able to donate? A ⭐ star, sharing it, or reporting an unsupported device with a `--dump` helps just as much.
 
-- **Tiny**: a ~350 KB app using about 2 MB of RAM. It's plain C++/Win32, with no runtime and no background service, and supports per-user installation without administrator rights.
+- **Tiny and portable**: plain C++/Win32, with no runtime, no background service and no installer; it needs no administrator rights. Settings and data stay in `data\` next to the executable, so deleting that folder removes the app and everything it saved.
 - **Vendor apps usually aren't required**: most drivers query devices directly. Some headsets use the bundled [HeadsetControl](https://github.com/Sapd/HeadsetControl) helper. Device-specific setup, firmware patches and conflicts with vendor apps are described in the table and [Limitations](#limitations).
 - **Many brands**: Logitech, Razer, SteelSeries, Corsair, HyperX, Glorious, Jabra, JBL, PlayStation and Xbox controllers, Samsung Galaxy Buds, any Bluetooth device Windows knows a battery level for, and every headset the bundled [HeadsetControl](https://github.com/Sapd/HeadsetControl) supports.
 - **Unknown devices (experimental, off by default)**: *Try to read unknown devices* in the menu reads devices no driver knows when their HID layout matches a protocol family several brands share (Compx, Raigor, Nordic, BLK, Airoha RACE and more). It only sends battery queries, backs off from devices that stay silent, and never touches controllers or devices known to misbehave.
@@ -382,7 +385,19 @@ scoop bucket add iceblyte https://github.com/iceblyte/scoop-bucket
 scoop install iceblyte/batteryhub
 ```
 
-The manifest installs the same portable zip, creates the `BatteryHub` shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Scoop Apps`, and maps `data` to `%USERPROFILE%\scoop\persist\batteryhub\data` (`persist: data`), so settings and history survive `scoop update batteryhub`. A Scoop copy never updates itself: when a new version is out, the app's update dialog tells you to run `scoop update batteryhub`. `scoop uninstall iceblyte/batteryhub` removes the Startup shortcut as well.
+The manifest installs the same portable zip, creates the `BatteryHub` shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Scoop Apps`, and maps `data` to `%USERPROFILE%\scoop\persist\batteryhub\data` (`persist: data`), so settings and history survive `scoop update batteryhub`. A Scoop copy never updates itself: when a new version is out, the app's update dialog tells you to run `scoop update batteryhub`. `scoop uninstall iceblyte/batteryhub` removes the Scoop Apps shortcut and runs `pre_uninstall`, which deletes the optional `BatteryHub.lnk` Startup shortcut; persisted data stays in `persist\batteryhub\data` until you delete it.
+
+### What lives in `data\`
+
+| File / folder | Contents |
+| --- | --- |
+| `settings.ini` | All settings in `[Software\WirelessBattery]`: language, device aliases/order, hidden devices, alert thresholds, update schedule and cached release tag. Values are stored as `<type>:<hex>` (`sz`, `multi`, `dword`, `qword`, `binary`) and written atomically. |
+| `battery_history.tsv`, `charging_history.tsv`, `battery_health.tsv` | Local battery history and charging/health summaries. |
+| `status.json` | Live snapshot for status bars while the app runs; deleted on exit. |
+| `autodetect2.tsv` | Memory of the experimental unknown-device scan. |
+| `lang\` | Built-in language override files (`_template.txt` plus any custom `.txt`). |
+| `updates\` | Downloaded update archives and staging folders; folders older than 24 hours are cleaned up. |
+| `update.log`, `wirelessbattery-trace.log`, `BatteryHub-dump.txt` | Update helper log, `--trace` log and `--dump` copy. |
 
 **Notes:**
 - **SmartScreen warning:** the exe is not code-signed, so Windows may say "Windows protected your PC". Click *More info → Run anyway*, or build it yourself.
@@ -391,7 +406,7 @@ The manifest installs the same portable zip, creates the `BatteryHub` shortcut i
 
 ## Updates on Windows
 
-Official stable Windows builds check `iceblyte/portable-releases` for the newest
+Stable Windows builds (built with `CHANNEL=stable`) check `iceblyte/portable-releases` for the newest
 `batteryhub-v<version>` release in the background, 30 seconds after startup and then every 24 hours
 while the app is running. Open the menu to see **Update available: batteryhub-vX.Y.Z...**, or choose
 **Check for updates...** yourself. Update information appears only in this menu: battery icons,
@@ -455,7 +470,7 @@ Adding new fields is backwards compatible.
 what will be sent (it is shown word for word: the device name, its type, its USB/HID ids and interface layout, and your optional
 name and notes) and click **Send**. It goes on the public list at [krisgfx.com/tools](https://krisgfx.com/tools/#requested) and
 opens or updates a GitHub issue. **Copy full report** puts the complete `--dump` on the clipboard for the issue.
-Report data is sent only when you click Send. Official Windows builds can also contact GitHub
+Report data is sent only when you click Send. Stable Windows builds can also contact GitHub
 to check for updates, as described in [Updates on Windows](#updates-on-windows); update checks
 do not send device or battery information.
 
@@ -488,6 +503,16 @@ requests default to `dev`, which disables update checks.
 
 `BatteryHub.exe` on its own also works. Without `headsetcontrol.exe` next to it (or on `PATH`) you
 just lose the extra headsets.
+
+Focused regression targets added for the portable/Scoop changes:
+
+```
+make test-update-core test-update-win       # release list, SHA256SUMS.txt, ZIP, --apply-update, Scoop guard
+make test-settings-store test-zip-archive   # data\settings.ini round-trip, stored/DEFLATE ZIP reader
+make test-autostart                         # Startup-folder shortcut create/query/remove (Scoop current target)
+```
+
+Release maintenance for this fork is described in [docs/releasing.md](docs/releasing.md).
 
 ## Linux
 

@@ -17,4 +17,5 @@
 - [ ] No network access, no launching other programs, no new files outside `src/`, `docs/` or `README.md`
 - [ ] No binaries or generated files are included
 - [ ] No `Co-authored-by` lines crediting AI tools (Claude, Copilot, ChatGPT ...) in the commit messages
-- [ ] Changes to `.github/`, `installer/`, `build.bat` or `Makefile` are explained above
+- [ ] Changes to `.github/`, `scripts/`, `build.bat` or `Makefile` are explained above
+- [ ] No installer or registry-based storage is reintroduced; app data stays under `data\` and autostart uses the Startup-folder shortcut
