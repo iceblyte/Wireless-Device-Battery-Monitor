@@ -1,3 +1,4 @@
+#include "settings_store.h"
 #include "now_playing.h"
 
 #include "app_volume.h"
@@ -45,19 +46,19 @@ struct Settings {
 std::wstring ReadString(const wchar_t* name) {
     wchar_t buf[512] = {};
     DWORD size = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return L"";
+    if (settings::GetValue(kKey, name, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return L"";
     return buf;
 }
 void WriteString(const wchar_t* name, const std::wstring& v) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, kKey, name, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+    settings::SetKeyValue(kKey, name, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
 }
 int ReadDword(const wchar_t* name, int fallback) {
     DWORD v = 0, size = sizeof(v);
-    return RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS ? (int)v : fallback;
+    return settings::GetValue(kKey, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS ? (int)v : fallback;
 }
 void WriteDword(const wchar_t* name, int v) {
     DWORD d = (DWORD)v;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kKey, name, REG_DWORD, &d, sizeof(d));
+    settings::SetKeyValue(kKey, name, REG_DWORD, &d, sizeof(d));
 }
 
 void LoadSettings() {

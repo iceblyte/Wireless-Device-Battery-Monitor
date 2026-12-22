@@ -15,7 +15,7 @@ Battery levels of your wireless mouse, headset, keyboard and controller, right o
 
 ![BatteryHub on the taskbar](docs/screenshot.png)
 
-> **Just want it working?** Download **[BatteryHub-Setup](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases/latest)** from the latest release. Use the per-user installation for setup without administrator rights; see the [installation notes](#install) for unsigned-app warnings and the all-users option.
+> **Just want it working?** Download **`batteryhub-v<version>-windows-x64.zip`** from [portable-releases](https://github.com/iceblyte/portable-releases/releases) and unzip it anywhere. It is fully portable: settings and data live in a `data` folder next to `BatteryHub.exe`, so deleting the folder removes the app and its data. See the [installation notes](#install) for Scoop and other details.
 >
 > **Experienced users** can grab the portable zip, use the [command-line options](#command-line), or [build it from source](#build) with `make` or `build.bat`.
 >
@@ -57,9 +57,8 @@ Battery levels of your wireless mouse, headset, keyboard and controller, right o
 **Custom device names:** open the device submenu and select *Rename device...* to set a name
 (up to 64 characters). The name is shown in the taskbar widget's tooltip/caption,
 tray tooltip and notifications, and the device menu. Use *Reset to original name*
-to restore the driver's name. Names are stored locally in the current user's
-Windows registry (`Software\WirelessBattery`, `DeviceAliases`), using the stable
-device key. Renaming never changes driver matching, protocol queries, or `--list` /
+to restore the driver's name. Names are stored locally in `data\settings.ini`
+(`[Software\WirelessBattery]`, `DeviceAliases`), using the stable device key. Renaming never changes driver matching, protocol queries, or `--list` /
 `--dump` diagnostic output. No account or network access is needed.
 
 Hover for details. Click a device for its battery history, or right-click for the menu: every device (click one to hide or show it), display mode, *Refresh now*, *Start with Windows*, and *Exit*. Levels refresh every 60 seconds (*Check battery every* in the menu changes this), and right away when a device is plugged in or the PC wakes up.
@@ -69,7 +68,7 @@ Hover for details. Click a device for its battery history, or right-click for th
 You can set a **per-device low-battery notification threshold** from each device's
 submenu: **Battery alerts** → *Use default*, *Disable notifications*,
 or one of 5%, 10%, 15%, 20%, 25%, 30%, 35%, 40%. Settings are stored by device key in
-the current user's Windows registry (`Software\WirelessBattery`, `AlertThresholds`).
+`data\settings.ini` (`[Software\WirelessBattery]`, `AlertThresholds`).
 
 The default is 20%. **Default battery alert** in the main menu changes it (Off or
 5–40%) for every device on *Use default*; *Use this level for all devices* removes
@@ -115,7 +114,7 @@ The native, DPI-aware viewer (it follows the Windows light/dark theme) shows rec
 
 History is recorded **locally only** for connected, awake devices reporting a numeric percentage. Readings are sampled at most once every 30 minutes per device (except charging-state transitions, with a 60-second minimum). Data is kept for up to 30 days and the local file is kept under about 2 MB. The app never probes hardware beyond its existing polling, sends no history data over the network, and makes a conservative, approximate time-to-empty estimate from recent discharge observations only. At least four points, two hours, a three-percentage-point decline, a fresh reading and a stable discharge segment are required. Charging, old readings or insufficient data suppress the estimate; device-reported runtime is not available. The estimate is not a guarantee. Missing chart data is shown as gaps, not interpolated.
 
-Turn off **Record battery history** in the menu to stop saving readings; what was already saved stays until you clear it. The file is stored in `%LOCALAPPDATA%\WirelessBattery\battery_history.tsv`. Its device identities are encoded (not encrypted); the file is local to your Windows account. In `--demo`, the chart uses synthetic data that is never saved. **Note:** history starts collecting only after this feature is installed and the app has been running for a while.
+Turn off **Record battery history** in the menu to stop saving readings; what was already saved stays until you clear it. The file is stored in `data\battery_history.tsv` next to `BatteryHub.exe` (`%USERPROFILE%\scoop\persist\batteryhub\data\battery_history.tsv` for a Scoop install). Its device identities are encoded (not encrypted); the file stays inside the app's own data folder. In `--demo`, the chart uses synthetic data that is never saved. **Note:** history starts collecting only after this feature is installed and the app has been running for a while.
 
 **Device dashboard...** (main menu, or **View in dashboard...** in a device's submenu) opens a window with all devices: an overview with each device's level and drain rate, a details tab (drain rate, full-charge runtime, battery health where the hardware reports its design capacity, each earbud and the case on their own, a 7-day trend and recent charging sessions), a side-by-side comparison of drain rates, and the charging-session history. Charging sessions are recorded locally while **Record battery history** is on.
 
@@ -144,7 +143,7 @@ Shortcuts are saved in `Software\WirelessBattery` (`Hotkeys`). Earlier `MicMuteH
 - **What counts as input:** buttons, sticks (beyond a small dead zone, so stick drift doesn't count), triggers and the D-pad, read from the controller's own input reports with a read-only handle (games still get every report). Battery readings and anything BatteryHub asks for never count, and nothing is sent to the controller. While a game or Steam has switched a controller to a vendor report format (for example a DualSense in Steam's full-report mode), its reports change all the time, so it counts as busy and is never disconnected. A controller whose input can't be read is never disconnected either.
 - **How:** BatteryHub asks the PC's Bluetooth radio to drop the link (`IOCTL_BTH_DISCONNECT_DEVICE` with the controller's address). That needs no administrator rights and never unpairs the controller. Time while the PC sleeps doesn't count. If the radio refuses (possible for controllers on Bluetooth LE, such as Xbox controllers with newer firmware), the failure is logged and the controller simply stays connected.
 - **Exceptions:** *Never disconnect this controller when idle* in a controller's own submenu keeps that one connected.
-- With `--trace`, every controller watched, every disconnect and every failure is written to `%TEMP%\wirelessbattery-trace.log`.
+- With `--trace`, every controller watched, every disconnect and every failure is written to `data\wirelessbattery-trace.log` next to `BatteryHub.exe`.
 
 ## Headset settings (HeadsetControl, opt-in)
 
@@ -366,68 +365,64 @@ These reports cover the listed connection modes and behaviors; battery confirmat
 
 ## Install
 
-[![Latest version](https://img.shields.io/github/v/release/krisgfx9/Wireless-Device-Battery-Monitor?label=latest%20version&style=for-the-badge)](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases/latest)
+[![Latest version](https://img.shields.io/github/v/release/iceblyte/portable-releases?filter=batteryhub-v*&label=latest%20version&style=for-the-badge)](https://github.com/iceblyte/portable-releases/releases)
 
-1. Download **`BatteryHub-Setup-<version>.exe`** from the [latest release](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases/latest).
-2. Run the installer. The default per-user installation needs no administrator rights.
-   **Install for all users** requires administrator permission. Windows may show a SmartScreen warning because the app is not code-signed (see below).
-3. No separate runtime is required. HeadsetControl is bundled for the headsets that use it; check your device's table entry and [Limitations](#limitations) for any setup or firmware requirements.
+BatteryHub is distributed as a portable Windows x64 build; there is no installer.
 
-The installer adds a Start menu entry and an uninstaller (*Settings → Apps*), and can start the app
-when you sign in. Prefer no installer? Download `BatteryHub-<version>-portable.zip`, unzip it
-anywhere and run `BatteryHub.exe`.
+1. Download **`batteryhub-v<version>-windows-x64.zip`** from the [portable-releases](https://github.com/iceblyte/portable-releases/releases) page.
+2. Unzip it anywhere you can write to and run `BatteryHub.exe`. No administrator rights or separate runtime are needed; Windows may show a SmartScreen warning because the app is not code-signed (see below).
+3. HeadsetControl is bundled for the headsets that use it; check your device's table entry and [Limitations](#limitations) for any setup or firmware requirements.
 
-**With [Scoop](https://scoop.sh):** this repository is also a Scoop bucket. It installs the portable zip
-for the current user, with a Start menu shortcut, and needs no administrator rights:
+Everything BatteryHub saves — `settings.ini`, device names, alert thresholds, battery history, the status snapshot, trace/dump files, downloaded updates and custom languages — lives in the `data` folder next to `BatteryHub.exe`. Nothing is written to the registry or outside the program folder, so deleting the folder removes the app and its data. The optional **Start with Windows** menu item creates or removes the shortcut `BatteryHub.lnk` in the current user's Startup folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`) and never writes the registry.
+
+**With [Scoop](https://scoop.sh):**
 
 ```powershell
-scoop bucket add batteryhub https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor
-scoop install batteryhub
+scoop bucket add iceblyte https://github.com/iceblyte/scoop-bucket
+scoop install iceblyte/batteryhub
 ```
 
-Update it with `scoop update batteryhub`. A Scoop copy never updates itself: when a new version is
-out, the app's update dialog tells you to run that command instead. Settings live in the registry,
-so they survive updates and reinstalls.
+The manifest installs the same portable zip, creates the `BatteryHub` shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Scoop Apps`, and maps `data` to `%USERPROFILE%\scoop\persist\batteryhub\data` (`persist: data`), so settings and history survive `scoop update batteryhub`. A Scoop copy never updates itself: when a new version is out, the app's update dialog tells you to run `scoop update batteryhub`. `scoop uninstall iceblyte/batteryhub` removes the Startup shortcut as well.
 
 **Notes:**
 - **SmartScreen warning:** the exe is not code-signed, so Windows may say "Windows protected your PC". Click *More info → Run anyway*, or build it yourself.
 - **Tray-icon mode on Windows 11:** new tray icons go to the `^` overflow. Drag them onto the taskbar or enable them in *Settings → Personalization → Taskbar → Other system tray icons*.
-- **Keeping the app away from a device:** if a device misbehaves while the app is running, list it in the registry string `IgnoreDevices` under `HKCU\Software\WirelessBattery` as `VID:PID` pairs (hex, separated by commas, e.g. `28BD:0947, 1234:ABCD`; `--dump` shows the ids). The app then never opens it. Drawing tablets are skipped automatically.
+- **Keeping the app away from a device:** if a device misbehaves while the app is running, add `IgnoreDevices` to `data\settings.ini` under `[Software\WirelessBattery]` as `VID:PID` pairs (hex, separated by commas, e.g. `28BD:0947, 1234:ABCD`; stored as `multi:<UTF-16LE hex>`, the same bytes as the old `REG_MULTI_SZ` value; `--dump` shows the ids). The app then never opens it. Drawing tablets are skipped automatically.
 
 ## Updates on Windows
 
-Official stable Windows builds check the project's latest published stable release in the
-background, 30 seconds after startup and then every 24 hours while the app is running. Open the
-menu to see **Update available: vX.Y.Z...**, or choose **Check for updates...** yourself.
-Update information appears only in this menu: battery icons, percentages and tooltips stay the
-same, and automatic checks never show a notification or dialog. Turn off
-**Automatically check for updates** in the menu to disable background checks.
+Official stable Windows builds check `iceblyte/portable-releases` for the newest
+`batteryhub-v<version>` release in the background, 30 seconds after startup and then every 24 hours
+while the app is running. Open the menu to see **Update available: batteryhub-vX.Y.Z...**, or choose
+**Check for updates...** yourself. Update information appears only in this menu: battery icons,
+percentages and tooltips stay the same, and automatic checks never show a notification or dialog.
+Turn off **Automatically check for updates** in the menu to disable background checks.
 
-For an installed copy, click the update entry and **Download and install**. Nothing is installed
-without that click. The app downloads the release's `SHA256SUMS.txt` and its signature, checks the
-signature against the maintainer's public key built into the app, downloads the Windows installer,
-and runs it only if its SHA-256 is the one in the signed list (and the one GitHub lists for it). It
-then updates the existing installation. Settings and startup preference are
-preserved, and the app reopens after installation. An installation for all users can ask for
-administrator permission. **Release notes** opens the official release page; **Later** keeps
-your current version. Portable copies offer the release page for downloading the ZIP manually,
-and copies installed with Scoop (running from a `scoop\apps` folder) say to run `scoop update batteryhub`.
+The update entry behaves according to how BatteryHub was started:
+
+- **Portable copy:** click **Download and install**. Nothing is installed without that click. The app
+  reads the release list from the GitHub API, downloads the release's `SHA256SUMS.txt`, checks that
+  the SHA-256 listed for `batteryhub-v<version>-windows-x64.zip` matches the digest GitHub reports
+  for that asset, downloads the zip with the asset's exact size, verifies the downloaded file's
+  SHA-256, extracts it under `data\updates\<random>\staging`, and checks that it contains exactly
+  one top-level folder `batteryhub-v<version>-windows-x64` with `BatteryHub.exe` inside. A helper
+  started from the staged copy (`BatteryHub.exe --apply-update`) waits for the running app to exit,
+  copies the program files over the app folder (never touching `data`), and starts BatteryHub again.
+  Old download folders under `data\updates` are removed after a day. **Release notes** opens the
+  release page; **Later** keeps your current version.
+- **Scoop copy** (running from `...\scoop\apps\batteryhub\...`): the app never installs over
+  Scoop's files and only shows `scoop update batteryhub`; run that command to update. Its `data`
+  folder is in Scoop's persist folder.
+- **Development/test builds** disable update checks so local changes cannot be replaced
+  accidentally.
 
 Checks contact GitHub's public API without an account or token. No device or battery information
 is sent. Offline failures and GitHub rate limits leave battery monitoring running; a previously
 found release stays in the menu until a successful check supersedes it or it is installed.
 Cancelling a download waits for the current network operation to finish its finite timeout.
-The installer never restarts Windows automatically.
+The update helper never restarts Windows automatically.
 
-**Why updates are safe to install:** the signing key never goes to GitHub. The maintainer signs
-each release's checksum list on their own PC (see [docs/releasing.md](docs/releasing.md)), so
-even someone who took over the GitHub account or its build workflow could not publish an update
-the app would install. A release without a valid signature is shown in the menu but can only be
-downloaded by hand. The signature does not replace Windows' own SmartScreen or UAC prompts.
-
-Install the first release containing this feature manually once. Development/test builds disable
-official update checks so local changes cannot be replaced accidentally. Updates for Linux and
-automatic replacement of portable copies are deferred.
+Install the first 1.1.5 portable build manually once.
 
 ## Command line
 
@@ -436,7 +431,7 @@ BatteryHub.exe --list     # print every device and its battery level, then exit
 BatteryHub.exe --json     # print a JSON array of devices and battery levels, then exit
 BatteryHub.exe --text     # the taskbar text as one line ("<glyph> 80%  <glyph> 33%"), for status bars such as YASB
 BatteryHub.exe --dump     # every HID collection, HID devices that could not be opened, all USB devices (also ones
-                               # without a HID interface) and Bluetooth devices; also saved to %TEMP%\BatteryHub-dump.txt
+                               # without a HID interface) and Bluetooth devices; also saved to data\BatteryHub-dump.txt
 BatteryHub.exe --report   # open the "Request support for a device" window
 BatteryHub.exe --demo     # sample devices of every brand instead of real ones (screenshots, checking colors)
 BatteryHub.exe --quit     # close the running instance
@@ -453,7 +448,7 @@ also accepts `--help`. `--json` prints a stable array that scripts and bar widge
 
 `graceSec` is how long the app keeps showing the last known level while the device is asleep.
 
-While the app runs it also keeps `%LOCALAPPDATA%\WirelessBattery\status.json` up to date (the devices the widget shows, in its order), and deletes it on exit, for status bars that read a file instead of starting the exe. See [docs/yasb.md](docs/yasb.md) for a YASB setup.
+While the app runs it also keeps `data\status.json` next to `BatteryHub.exe` up to date (the devices the widget shows, in its order), and deletes it on exit, for status bars that read a file instead of starting the exe. See [docs/yasb.md](docs/yasb.md) for a YASB setup.
 Adding new fields is backwards compatible.
 
 **Device not shown?** Right-click the widget or tray icon and choose **Request support for a device...**. Pick the device, check
@@ -477,17 +472,19 @@ build-msvc.bat                            # Visual C++ (2019 or newer) instead o
 make test VERSION=1.2.3 CHANNEL=test       # device and updater regression tests
 ```
 
-To build the installer and portable zip, install [Inno Setup](https://jrsoftware.org/isinfo.php),
-first build with the intended version (for example `make VERSION=1.2.3 CHANNEL=test`), then run
-`powershell -File installer\build-installer.ps1 -Version 1.2.3`. Packaging rejects a version that
-differs from the executable. It downloads the pinned
-HeadsetControl release and verifies its checksum. GitHub Actions does all of this automatically:
-pushing a tag like `v1.0.0` publishes a release with the installer, the portable zip and the
-HeadsetControl source (as its GPL license requires).
+To package the portable zip and corresponding source archive, first build with the intended version
+(for example `make VERSION=1.2.3 CHANNEL=stable`), then run
+`powershell -File scripts\package-portable.ps1 -Version 1.2.3`. Packaging rejects a version that
+differs from the executable, downloads the pinned HeadsetControl release and its GPL source archive,
+verifies their checksums, and writes `dist\batteryhub-v1.2.3-windows-x64.zip` (with a single
+top-level folder of the same name), `dist\batteryhub-v1.2.3-source.zip` and
+`dist\headsetcontrol-4.3.0.tar.gz`. GitHub Actions runs the same packaging for every build and
+uploads the artifacts; tags named `batteryhub-v<version>` build with `CHANNEL=stable`. Releases are
+published to `iceblyte/portable-releases` (see [docs/releasing.md](docs/releasing.md)).
 
 Windows builds also need PowerShell for generating the shared executable/resource version.
-The official repository's version tags build with `CHANNEL=stable`; local builds default to
-`dev`. Forks and pull requests do not enable official updates automatically.
+Release tags named `batteryhub-v<version>` build with `CHANNEL=stable`; local builds and pull
+requests default to `dev`, which disables update checks.
 
 `BatteryHub.exe` on its own also works. Without `headsetcontrol.exe` next to it (or on `PATH`) you
 just lose the extra headsets.
@@ -584,7 +581,7 @@ Refresh now = Aggiorna ora
 {name} is at {percent}% = {name} è al {percent}%
 ```
 
-- **Use your own language right away:** choose *Language → Add your own language...* in the menu. It opens `%APPDATA%\WirelessBattery\lang` with `_template.txt`, which lists every phrase. Copy it to e.g. `it.txt`, fill in `@code`, `@name` and the translations, and the language appears in the menu (no restart needed). A file there with the same `@code` as a built-in language replaces its phrases, so you can also fix a single word locally.
+- **Use your own language right away:** choose *Language → Add your own language...* in the menu. It opens `data\lang` next to `BatteryHub.exe` with `_template.txt`, which lists every phrase. Copy it to e.g. `it.txt`, fill in `@code`, `@name` and the translations, and the language appears in the menu (no restart needed). A file there with the same `@code` as a built-in language replaces its phrases, so you can also fix a single word locally.
 - **Share it with everyone:** send the file as a pull request to [`lang/`](lang). The build includes every file in that folder automatically; no code change is needed.
 - Keep `{placeholders}` as they are, and add `@rtl = 1` for right-to-left scripts. Phrases left empty stay English, so a partial translation is fine.
 - The `--list` and `--dump` output stays English on purpose: it is pasted into GitHub issues.

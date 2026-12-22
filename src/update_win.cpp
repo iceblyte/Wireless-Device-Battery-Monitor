@@ -1,14 +1,16 @@
+#include "app_paths.h"
+#include "settings_store.h"
 #include "update_win.h"
-#include "packaged.h"
 #include "app_version.h"
 #include "update_apply.h"
-#include "update_signature.h"
+#include "zip_archive.h"
 #include "i18n.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <commctrl.h>
 #include <atomic>
+#include <cstring>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -25,7 +27,7 @@ struct Result {
     bool success = false;
     bool metadataValid = false;
     std::uint64_t retry = 0;
-    std::wstring file;
+    std::wstring file;  // extracted staging folder (the new batteryhub-v<ver>-windows-x64 directory)
 };
 Operation operation = Operation::Idle;
 ReleaseInfo known;
@@ -40,8 +42,7 @@ std::atomic<bool> shuttingDown{false};
 std::atomic<unsigned> progress{0};
 std::wstring lastError;
 HANDLE applyProcess = nullptr;
-std::wstring applyInstaller;
-const wchar_t* startupMessage = nullptr;  // result of the update that started this instance, shown on the first tick
+std::wstring applyStaging;
 
 void Cancel() { cancelled = true; }
 
@@ -77,12 +78,12 @@ std::wstring Widen(const std::string& s) {
 std::uint64_t ReadTime(const wchar_t* name) {
     ULONGLONG value = 0;
     DWORD size = sizeof(value);
-    RegGetValueW(HKEY_CURRENT_USER, Cache, name, RRF_RT_REG_QWORD, nullptr, &value, &size);
+    settings::GetValue(Cache, name, RRF_RT_REG_QWORD, nullptr, &value, &size);
     return value;
 }
 
 void SaveTime(const wchar_t* name, std::uint64_t value) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, Cache, name, REG_QWORD, &value, sizeof(value));
+    settings::SetKeyValue(Cache, name, REG_QWORD, &value, sizeof(value));
 }
 
 void SaveSchedule() {
@@ -123,8 +124,8 @@ Result FetchRelease() {
         return out;
     }
     HINTERNET connection = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET req = connection ? WinHttpOpenRequest(connection, L"GET",
-        L"/repos/krisgfx9/Wireless-Device-Battery-Monitor/releases/latest", nullptr,
+    const std::wstring path = L"/repos/" + Widen(Repository) + L"/releases?per_page=100";
+    HINTERNET req = connection ? WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     bool configured = req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
@@ -150,11 +151,11 @@ Result FetchRelease() {
                 if (!WinHttpReadData(req, buffer, sizeof(buffer), &bytes)) break;
                 if (!bytes) { complete = true; break; }
                 body.append(buffer, bytes);
-                if (body.size() > 1024 * 1024) break;
+                if (body.size() > MaxReleaseListBytes) break;
             }
             Version current;
             ParseVersion(appversion::text, current);
-            if (complete && ParseRelease(body, current, out.release) != ReleaseResult::Invalid) out.success = true;
+            if (complete && ParseReleases(body, current, out.release) != ReleaseResult::Invalid) out.success = true;
             else out.error = L"GitHub returned invalid update information. Please try again later.";
         } else out.error = L"GitHub could not provide update information. Please try again later.";
     }
@@ -182,57 +183,27 @@ void StartCheck(bool requested) {
 }
 
 void SaveKnown() {
-    if (known.tag.empty()) { RegDeleteKeyValueW(HKEY_CURRENT_USER, Cache, L"AvailableVersion"); return; }
-    // Cache only the version, never an executable URL or digest trusted for execution.
+    if (known.tag.empty()) { settings::DeleteKeyValue(Cache, L"AvailableVersion"); return; }
+    // Cache only the release tag, never an archive URL or digest trusted for execution.
     auto tag = Widen(known.tag);
-    RegSetKeyValueW(HKEY_CURRENT_USER, Cache, L"AvailableVersion", REG_SZ, tag.c_str(), (DWORD)((tag.size() + 1) * sizeof(wchar_t)));
+    settings::SetKeyValue(Cache, L"AvailableVersion", REG_SZ, tag.c_str(), (DWORD)((tag.size() + 1) * sizeof(wchar_t)));
 }
 
 void ShowAvailable(HWND owner);
 
-// Removes this app's download folders (`prefix` + 32 hex digits) in `root` that are over a day old.
-void CleanDownloadsIn(const std::wstring& root, const std::wstring& prefix) {
-    if (root.empty()) return;
-    WIN32_FIND_DATAW entry;
-    HANDLE search = FindFirstFileW((root + prefix + L"*").c_str(), &entry);
-    if (search == INVALID_HANDLE_VALUE) return;
-    do {
-        std::wstring name(entry.cFileName);
-        if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-            name.size() != prefix.size() + 32 || name.compare(0, prefix.size(), prefix) != 0) continue;
-        bool hex = true;
-        for (size_t i = prefix.size(); i < name.size(); ++i)
-            hex &= (name[i] >= L'0' && name[i] <= L'9') || (name[i] >= L'a' && name[i] <= L'f');
-        ULARGE_INTEGER written;
-        written.LowPart = entry.ftLastWriteTime.dwLowDateTime;
-        written.HighPart = entry.ftLastWriteTime.dwHighDateTime;
-        auto seconds = written.QuadPart / 10000000 - 11644473600ULL;
-        if (!hex || seconds > Now() || Now() - seconds < 86400) continue;
-        auto directory = root + name;
-        for (const wchar_t* file : { L"\\update-setup.part", L"\\update-setup.exe", L"\\update-helper.exe" })
-            DeleteFileW((directory + file).c_str());
-        RemoveDirectoryW(directory.c_str()); // Non-recursive; unknown files keep the directory intact.
-    } while (FindNextFileW(search, &entry));
-    FindClose(search);
-}
-
-void CleanOldDownloads() {
-    auto root = DownloadRoot();
-    if (!root.empty()) CleanDownloadsIn(root + L"\\", L"");
-    // Version 1.1.0 downloaded to %TEMP%\WirelessBattery-update-<hex>; remove what it left behind.
-    wchar_t temporary[32768];
-    DWORD length = GetTempPathW(ARRAYSIZE(temporary), temporary);
-    if (length && length < ARRAYSIZE(temporary)) CleanDownloadsIn(temporary, L"WirelessBattery-update-");
+// Parses a sha256sum list downloaded from the release and compares it with the API digest.
+bool ChecksumMatches(const std::string& sums, const ReleaseInfo& release) {
+    std::string listed;
+    if (!CheckSumFor(sums, PortableZipName(release.version), listed)) return false;
+    return listed == release.sha256;
 }
 }
 
 void Initialize() {
-    if (packaged::IsPackaged()) return;  // the Microsoft Store updates the packaged app
-    startupMessage = ReportFinishedUpdate(GetCommandLineW());
     CleanOldDownloads();
     started = GetTickCount64();
     DWORD enabled = 1, size = sizeof(enabled);
-    RegGetValueW(HKEY_CURRENT_USER, Settings, L"AutoCheckUpdates", RRF_RT_REG_DWORD, nullptr, &enabled, &size);
+    settings::GetValue(Settings, L"AutoCheckUpdates", RRF_RT_REG_DWORD, nullptr, &enabled, &size);
     automatic = enabled != 0;
     if (!appversion::official) return;
     schedule = { ReadTime(L"LastAttempt"), ReadTime(L"NextAutomatic"), ReadTime(L"RetryAfter") };
@@ -240,10 +211,13 @@ void Initialize() {
     size = sizeof(tag);
     Version current, cached;
     ParseVersion(appversion::text, current);
-    if (RegGetValueW(HKEY_CURRENT_USER, Cache, L"AvailableVersion", RRF_RT_REG_SZ, nullptr, tag, &size) == ERROR_SUCCESS) {
+    if (settings::GetValue(Cache, L"AvailableVersion", RRF_RT_REG_SZ, nullptr, tag, &size) == ERROR_SUCCESS) {
         std::string ascii;
         for (wchar_t c : tag) { if (!c) break; if (c > 127) { ascii.clear(); break; } ascii += (char)c; }
-        if (ParseVersion(ascii, cached) && Newer(cached, current)) {
+        const std::string prefix = TagPrefix;
+        if (ascii.compare(0, prefix.size(), prefix) == 0 && ParseVersion(ascii.substr(prefix.size()), cached) &&
+            Newer(cached, current)) {
+            known = {};
             known.version = cached;
             known.tag = ascii;
             known.page = std::string("https://github.com/") + Repository + "/releases/tag/" + ascii;
@@ -252,22 +226,15 @@ void Initialize() {
 }
 
 void Tick(HWND owner) {
-    if (packaged::IsPackaged() || dialogOpen || shuttingDown) return;
-    if (startupMessage) {
-        const wchar_t* message = startupMessage;
-        startupMessage = nullptr;
-        ShowMessage(owner, message);
-        return;
-    }
+    if (dialogOpen || shuttingDown) return;
     if (operation == Operation::Installing) {
         DWORD status = WaitForSingleObject(applyProcess, 0);
         if (status != WAIT_TIMEOUT) {
-            const wchar_t* message = status == WAIT_OBJECT_0 ? SetupExited(applyProcess, applyInstaller) : nullptr;
+            const wchar_t* message = status == WAIT_OBJECT_0 ? ApplyExited(applyProcess, applyStaging) : nullptr;
             CloseHandle(applyProcess);
             applyProcess = nullptr;
-            applyInstaller.clear();
+            applyStaging.clear();
             operation = Operation::Idle;
-            if (status == WAIT_FAILED) lastError = L"Could not monitor the update installer.";
             if (message) ShowMessage(owner, message);
         }
         return;
@@ -304,12 +271,12 @@ void Shutdown() {
 
 bool Busy() { return dialogOpen || operation != Operation::Idle; }
 bool AutomaticEnabled() { return automatic && appversion::official; }
-bool Supported() { return appversion::official && !packaged::IsPackaged(); }
+bool Supported() { return appversion::official; }
 void ToggleAutomatic() {
     if (!appversion::official) return;
     automatic = !automatic;
     DWORD value = automatic;
-    RegSetKeyValueW(HKEY_CURRENT_USER, Settings, L"AutoCheckUpdates", REG_DWORD, &value, sizeof(value));
+    settings::SetKeyValue(Settings, L"AutoCheckUpdates", REG_DWORD, &value, sizeof(value));
 }
 
 std::wstring MenuLabel() {
@@ -322,7 +289,7 @@ std::wstring MenuLabel() {
 void Activate(HWND owner) {
     if (Busy() || shuttingDown) return;
     if (!appversion::official) {
-        ShowMessage(owner, L"This is a development build. Automatic release updates are disabled to preserve local changes.");
+        ShowMessage(owner, L"This is a development build. Automatic updates are disabled to preserve local changes.");
         return;
     }
     if (!known.tag.empty()) { ShowAvailable(owner); return; }
@@ -334,17 +301,14 @@ void Activate(HWND owner) {
 }
 
 std::wstring DownloadRoot() {
-    wchar_t local[32768];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, ARRAYSIZE(local));
-    if (!n || n >= ARRAYSIZE(local)) return {};
-    std::wstring folder = std::wstring(local) + L"\\WirelessBattery";
-    for (const wchar_t* part : { L"", L"\\updates" }) {
-        folder += part;
-        if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
-        DWORD attributes = GetFileAttributesW(folder.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-            (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
-    }
+    // Everything download-related stays inside BatteryHub's own data folder (<exe dir>\data\updates,
+    // which is in Scoop's persist folder for Scoop installs).
+    std::wstring folder = apppaths::DataPath(L"updates");
+    if (folder.empty()) return {};
+    if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    DWORD attributes = GetFileAttributesW(folder.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
     return folder;
 }
 
@@ -355,19 +319,6 @@ std::wstring ExecutablePath() {
 }
 
 namespace {
-std::wstring CanonicalDirectory(const std::wstring& directory) {
-    HANDLE h = CreateFileW(directory.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {};
-    std::vector<wchar_t> buffer(32768);
-    DWORD size = GetFinalPathNameByHandleW(h, buffer.data(), (DWORD)buffer.size(), FILE_NAME_NORMALIZED);
-    CloseHandle(h);
-    if (!size || size >= buffer.size()) return {};
-    std::wstring path(buffer.data(), size);
-    while (path.size() > 4 && path.back() == L'\\') path.pop_back();
-    return path;
-}
-
 std::wstring NewDownloadDirectory() {
     std::wstring root = DownloadRoot();
     if (root.empty()) return {};
@@ -441,30 +392,72 @@ bool GetText(const std::string& url, std::uint64_t expected, ULONGLONG deadline,
     });
 }
 
+// Extracts the verified zip below `staging` and checks that it holds exactly the expected
+// single top-level folder with BatteryHub.exe inside.
+bool ExtractStaging(const std::wstring& zip, const std::wstring& staging, const Version& version,
+                    std::wstring& stageDir, std::wstring& error) {
+    std::string zipError;
+    if (!ziparchive::ExtractAll(zip, staging, zipError)) {
+        error = L"The downloaded update archive could not be extracted. Your current version was kept.";
+        return false;
+    }
+    WIN32_FIND_DATAW entry;
+    HANDLE search = FindFirstFileW((staging + L"\\*").c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE) {
+        error = L"The downloaded update archive is empty. Your current version was kept.";
+        return false;
+    }
+    std::wstring onlyName;
+    unsigned topCount = 0;
+    do {
+        if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
+        ++topCount;
+        onlyName = entry.cFileName;
+        if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            FindClose(search);
+            error = L"The downloaded update archive has an unexpected layout. Your current version was kept.";
+            return false;
+        }
+    } while (FindNextFileW(search, &entry));
+    FindClose(search);
+    const std::wstring expected = Widen(TagName(version) + "-windows-x64");
+    if (topCount != 1 || onlyName != expected) {
+        error = L"The downloaded update archive has an unexpected layout. Your current version was kept.";
+        return false;
+    }
+    stageDir = staging + L"\\" + expected;
+    DWORD attrs = GetFileAttributesW((stageDir + L"\\BatteryHub.exe").c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        error = L"The downloaded update archive does not contain BatteryHub.exe. Your current version was kept.";
+        return false;
+    }
+    return true;
+}
+
 Result DownloadRelease() {
     Result out = FetchRelease(); // Never use cached download metadata for execution.
     if (!out.success) return out;
     out.success = false;
     if (out.release.tag.empty()) { out.error = L"This update is no longer available. Check for updates again."; return out; }
-    if (!out.release.CanInstall()) { out.error = L"This release has no signed Windows installer yet. Please use Release notes to download it manually."; return out; }
-    ULONGLONG deadline = GetTickCount64() + 600000;
-    // First the maintainer's signature: the setup is only accepted if its hash is in a checksum list
-    // signed with a key GitHub never sees, and the same hash GitHub lists for the file.
-    std::string sums, signature, signedHash;
-    std::string setupName = "BatteryHub-Setup-" + VersionText(out.release.version) + ".exe";
-    if (!GetText(out.release.sumsUrl, out.release.sumsSize, deadline, sums) ||
-        !GetText(out.release.signatureUrl, out.release.signatureSize, deadline, signature)) {
-        out.error = cancelled ? L"Update download cancelled." : L"Could not download the update's signature. Please try again later.";
+    if (!out.release.CanInstall()) {
+        out.error = L"This release has no installable portable ZIP yet. Please use Release notes to download it manually.";
         return out;
     }
-    if (!VerifyReleaseSignature(sums, signature) || !SignedHash(sums, setupName, signedHash) || signedHash != out.release.sha256) {
-        out.error = L"The update's signature is not valid, so it was not downloaded. Your current version was kept.";
+    ULONGLONG deadline = GetTickCount64() + 600000;
+    // Both GitHub's digest for the zip and the release's SHA256SUMS.txt must agree on the hash.
+    std::string sums;
+    if (!GetText(out.release.sumsUrl, out.release.sumsSize, deadline, sums)) {
+        out.error = cancelled ? L"Update download cancelled." : L"Could not download the update's checksum list. Please try again later.";
+        return out;
+    }
+    if (!ChecksumMatches(sums, out.release)) {
+        out.error = L"The update's checksum could not be verified, so it was not installed. Your current version was kept.";
         return out;
     }
     std::wstring directory = NewDownloadDirectory();
-    if (directory.empty()) { out.error = L"Could not create a temporary download folder."; return out; }
-    std::wstring partial = directory + L"\\update-setup.part";
-    std::wstring final = directory + L"\\update-setup.exe";
+    if (directory.empty()) { out.error = L"Could not create a folder for the update inside BatteryHub's data folder."; return out; }
+    std::wstring partial = directory + L"\\update.zip.part";
+    std::wstring archive = directory + L"\\update.zip";
     HANDLE file = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     bool complete = file != INVALID_HANDLE_VALUE &&
         HttpGet(Widen(out.release.download), out.release.size, deadline, true, [&](const char* data, DWORD n) {
@@ -472,17 +465,32 @@ Result DownloadRelease() {
             return WriteFile(file, data, n, &written, nullptr) && written == n;
         });
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-    if (complete && !cancelled && VerifyFile(partial, out.release.sha256, out.release.size) &&
-        MoveFileW(partial.c_str(), final.c_str())) {
-        out.success = true;
-        out.error.clear();
-        out.file = final;
-    } else {
+    if (!complete || cancelled || !VerifyFile(partial, out.release.sha256, out.release.size) ||
+        !MoveFileW(partial.c_str(), archive.c_str())) {
         DeleteFileW(partial.c_str());
+        DeleteFileW(archive.c_str());
         RemoveDirectoryW(directory.c_str());
         out.error = cancelled ? L"Update download cancelled." :
             L"The update could not be downloaded or its integrity could not be verified. Your current version was kept.";
+        return out;
     }
+    std::wstring staging = directory + L"\\staging";
+    if (!CreateDirectoryW(staging.c_str(), nullptr)) {
+        DeleteFileW(archive.c_str());
+        RemoveDirectoryW(directory.c_str());
+        out.error = L"Could not create a folder for the update inside BatteryHub's data folder.";
+        return out;
+    }
+    std::wstring stageDir, error;
+    if (!ExtractStaging(archive, staging, out.release.version, stageDir, error)) {
+        DeleteFileW(archive.c_str());
+        out.error = error;
+        return out;
+    }
+    DeleteFileW(archive.c_str());
+    out.success = true;
+    out.error.clear();
+    out.file = stageDir;
     return out;
 }
 
@@ -548,35 +556,35 @@ void DownloadAndInstall(HWND owner) {
     if (downloaded.metadataValid) { known = downloaded.release; SaveKnown(); }
     if (!downloaded.success || cancelled || shuttingDown) {
         if (!cancelled && !shuttingDown) ShowMessage(owner, downloaded.error.c_str());
-        if (!downloaded.file.empty()) DeleteFileW(downloaded.file.c_str());
         return;
     }
-    if (!StartApply(owner, downloaded.file, downloaded.release, &applyProcess)) DeleteFileW(downloaded.file.c_str());
-    else { applyInstaller = downloaded.file; operation = Operation::Installing; }
+    if (StartApply(owner, downloaded.file, downloaded.release, &applyProcess)) {
+        applyStaging = downloaded.file;
+        operation = Operation::Installing;
+    }
 }
 
 void ShowAvailable(HWND owner) {
     if (Busy() || shuttingDown) return;
-    Installation installed = FindInstallation(ExecutablePath());
     // Scoop owns its app folder: installing over it would fight `scoop update`, so only point there.
-    bool scoop = ScoopInstall(ExecutablePath());
-    if (scoop) installed.valid = false;
+    const bool scoop = ScoopInstall(ExecutablePath());
     std::wstring content = TF(L"Installed version: {version}", { { L"version", appversion::wide } }) + L"\n" +
                            TF(L"Available version: {version}", { { L"version", Widen(known.tag) } });
     if (scoop)
         content += std::wstring(L"\n\n") + T(L"BatteryHub was installed with Scoop. To update, run: scoop update batteryhub");
-    else if (!installed.valid)
-        content += std::wstring(L"\n\n") + T(L"This is a portable or unregistered copy. Download the portable ZIP from the release page.");
+    else if (!known.CanInstall())
+        content += std::wstring(L"\n\n") + T(L"This release has no installable portable ZIP yet. Open the release page to download it.");
     TASKDIALOG_BUTTON buttons[3] = {
         { 100, T(L"Download and install") }, { 101, T(L"Release notes") }, { IDCANCEL, T(L"Later") }
     };
+    const bool installable = !scoop && known.CanInstall();
     TASKDIALOGCONFIG config{ sizeof(config) };
     config.hwndParent = DialogOwner(owner);
     config.pszWindowTitle = T(L"BatteryHub update");
     config.pszMainInstruction = T(L"A new version is available");
     config.pszContent = content.c_str();
-    config.pButtons = installed.valid ? buttons : buttons + 1;
-    config.cButtons = installed.valid ? 3 : 2;
+    config.pButtons = installable ? buttons : buttons + 1;
+    config.cButtons = installable ? 3 : 2;
     config.nDefaultButton = IDCANCEL;
     int clicked = IDCANCEL;
     dialogOpen = true;
@@ -584,36 +592,9 @@ void ShowAvailable(HWND owner) {
     dialogOpen = false;
     if (SUCCEEDED(status) && !shuttingDown) {
         if (clicked == 101) ShellExecuteW(owner, L"open", Widen(known.page).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        if (clicked == 100) DownloadAndInstall(owner);
+        if (clicked == 100 && installable) DownloadAndInstall(owner);
     }
 }
-}
-
-Installation FindInstallation(const std::wstring& executable) {
-    Installation out;
-    size_t slash = executable.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) return out;
-    std::wstring directory = executable.substr(0, slash);
-    auto canonical = CanonicalDirectory(directory);
-    if (canonical.empty()) return out;
-    constexpr const wchar_t* key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}_is1";
-    for (bool all : { false, true }) for (REGSAM view : { KEY_WOW64_64KEY, KEY_WOW64_32KEY }) {
-        HKEY h;
-        if (RegOpenKeyExW(all ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, key, 0, KEY_READ | view, &h) != ERROR_SUCCESS) continue;
-        wchar_t location[32768]{};
-        DWORD bytes = sizeof(location);
-        LSTATUS status = RegGetValueW(h, nullptr, L"InstallLocation", RRF_RT_REG_SZ, nullptr, location, &bytes);
-        RegCloseKey(h);
-        if (status != ERROR_SUCCESS) continue;
-        auto registered = CanonicalDirectory(location);
-        if (!registered.empty() && _wcsicmp(canonical.c_str(), registered.c_str()) == 0) {
-            out.directory = directory;
-            out.allUsers = all;
-            out.valid = true;
-            return out;
-        }
-    }
-    return out;
 }
 
 bool VerifyFile(const std::wstring& path, const std::string& hash, std::uint64_t expectedSize) {

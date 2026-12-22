@@ -1,5 +1,6 @@
 // Runs every driver in order. Vendor drivers go first and claim the devices they handle; the
 // generic fallbacks then only look at what is left.
+#include "settings_store.h"
 #include "devices.h"
 
 #include <algorithm>
@@ -19,7 +20,7 @@ std::vector<std::pair<USHORT, USHORT>> IgnoredDevices() {
     std::vector<std::pair<USHORT, USHORT>> out;
     wchar_t buf[1024];
     DWORD size = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"IgnoreDevices", RRF_RT_REG_SZ, nullptr, buf, &size) !=
+    if (settings::GetValue(L"Software\\WirelessBattery", L"IgnoreDevices", RRF_RT_REG_SZ, nullptr, buf, &size) !=
         ERROR_SUCCESS)
         return out;
     for (const wchar_t* p = buf; *p;) {

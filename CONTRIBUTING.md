@@ -72,7 +72,7 @@ existing code does (4-space indent, 120-column lines).
 
 ## Windows updater development
 
-The updater is Windows-only and uses WinHTTP, BCrypt and the existing Inno Setup installer.
+The updater is Windows-only and uses WinHTTP, BCrypt and the in-tree ZIP reader (`src/zip_archive.cpp`); portable copies update from `iceblyte/portable-releases`, Scoop copies only point to `scoop update batteryhub`.
 Keep update status exclusively in the menu. Do not add update icons, badges, battery tooltip
 changes, balloons, toasts or automatic dialogs. Device polling runs separately from network work.
 
@@ -95,19 +95,19 @@ endpoint cannot be overridden for tests.
 
 Before packaging, run
 `powershell -NoProfile -File scripts/verify-windows-version.ps1 -ExpectedVersion 1.2.3`.
-`installer/build-installer.ps1 -Version 1.2.3` also runs this check before downloading dependencies.
-The `/WBUPDATE=1` installer path preserves existing startup/settings. The app starts the verified
-setup directly (elevating only a global setup) with `/WBRELAUNCH=1`; setup closes the app, installs,
-and starts it again as the original user with `--update-finished=1` (or `=0` if setup did not
-complete), and that instance reports the result. The app never copies or renames its own exe.
+`scripts/package-portable.ps1 -Version 1.2.3` also runs this check before downloading dependencies.
+Portable updates are applied by a helper launched from the extracted staging folder
+(`BatteryHub.exe --apply-update <stageDir> <appDir> <pid>`). The helper waits for the running app
+to exit, copies the program files over the app folder without touching `data`, and starts
+BatteryHub again; failures are written to `data\update.log`.
 WinHTTP handles belong to the worker; cancellation is cooperative between finite-timeout calls.
 Final app shutdown joins that worker and can therefore wait for an in-flight network timeout.
 
-For a release review, use a disposable Windows account or VM to exercise two real installer
-versions, per-user/global scope, UAC cancellation, startup on/off, custom paths, setup failure
-and relaunch. Unit tests and compiling a package do not verify those installer effects. Visual
-menu/theme review and real installer/UAC end-to-end checks remain manual release gates; do not
-mark them passed unless actually observed. Never test by overwriting the daily user's install.
+For a release review, use a disposable Windows account or VM to exercise a real portable update
+(staging, replacement, relaunch, keeping `data`) and a Scoop install/update/uninstall. Unit tests
+and compiling a package do not verify those effects. Visual menu/theme review and real end-to-end
+checks remain manual release gates; do not mark them passed unless actually observed. Never test
+by overwriting the daily user's install.
 
 ## Automatic safety check
 

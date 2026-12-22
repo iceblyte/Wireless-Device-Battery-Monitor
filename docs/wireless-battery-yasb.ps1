@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     YASB custom-widget backend for Wireless Battery.
 
@@ -10,7 +10,7 @@
     It reads, in this order:
 
     1. the status.json snapshot the running app keeps in
-       %LOCALAPPDATA%\WirelessBattery\status.json (rewritten after every poll,
+       data\status.json next to BatteryHub.exe (rewritten after every poll,
        so YASB never polls the receivers a second time);
     2. `BatteryHub.exe --json`, when the app is not running or the
        snapshot is older than three minutes (v1.1+ prints a bare device array;
@@ -18,7 +18,7 @@
     3. legacy `--list` text parsing, for app versions without --json.
 
     The snapshot already applies the app settings: devices hidden in the app
-    (HKCU\Software\WirelessBattery\HiddenDevices) are skipped, the device order
+    (HiddenDevices in data\settings.ini) are skipped, the device order
     (DeviceOrder) is respected and HideLastKnownDevices is honoured.
     With no visible devices it prints an object with an empty label, so a
     widget configured with hide_empty: true disappears from the bar instead of
@@ -128,7 +128,10 @@ function Find-AppExe {
     # Version 1.1.0 renamed WirelessBattery.exe to BatteryHub.exe, but upgrades
     # keep the old "Wireless Battery" install folder. Look for both names in
     # both folders, then fall back to the uninstall registry and PATH.
-    $candidates = @(
+    $candidates = @()
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE 'scoop\apps\batteryhub\current\BatteryHub.exe') }
+    if ($env:SCOOP) { $candidates += (Join-Path $env:SCOOP 'apps\batteryhub\current\BatteryHub.exe') }
+    $candidates += @(
         (Join-Path $env:LOCALAPPDATA 'Programs\BatteryHub\BatteryHub.exe'),
         (Join-Path $env:LOCALAPPDATA 'Programs\Wireless Battery\BatteryHub.exe'),
         (Join-Path $env:ProgramFiles 'BatteryHub\BatteryHub.exe'),
@@ -211,8 +214,37 @@ function Invoke-AppProcess {
 }
 
 function Get-SnapshotPath {
+    param([string]$Exe)
+    if ($Exe) {
+        $data = Join-Path (Split-Path -Parent $Exe) 'data\status.json'
+        if (Test-Path -LiteralPath $data) { return $data }
+    }
+    # Legacy installer builds kept the snapshot in %LOCALAPPDATA%.
     if (-not $env:LOCALAPPDATA) { return $null }
     return (Join-Path $env:LOCALAPPDATA 'WirelessBattery\status.json')
+}
+
+function Read-SettingsIniValues {
+    param([string]$Exe)
+    $values = @{}
+    if (-not $Exe) { return $values }
+    $ini = Join-Path (Split-Path -Parent $Exe) 'data\settings.ini'
+    if (-not (Test-Path -LiteralPath $ini)) { return $values }
+    foreach ($line in (Get-Content -LiteralPath $ini -Encoding UTF8)) {
+        $m = [regex]::Match($line, '^([^=\[#;]+)=(sz|multi|dword|qword|binary):([0-9a-fA-F]*)$')
+        if ($m.Success) { $values[$m.Groups[1].Value] = $m.Groups[2].Value + ':' + $m.Groups[3].Value }
+    }
+    return $values
+}
+
+function ConvertFrom-MultiHex {
+    param([string]$Value)
+    if (-not $Value -or -not $Value.StartsWith('multi:')) { return @() }
+    $hex = $Value.Substring(6)
+    if ($hex.Length % 4 -ne 0) { return @() }
+    $bytes = New-Object byte[] ($hex.Length / 2)
+    for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }
+    return @([Text.Encoding]::Unicode.GetString($bytes) -split "`0" | Where-Object { $_ })
 }
 
 # status.json (or --json) to a list of device objects. Returns $null when the
@@ -325,25 +357,30 @@ function Read-Snapshot {
 }
 
 function Read-AppSettings {
+    param([string]$Exe)
     $result = [pscustomobject]@{
         Hidden        = @()
         Order         = @()
         HideLastKnown = $false
     }
+    $ini = Read-SettingsIniValues $Exe
+    if ($ini.Count -gt 0) {
+        if ($ini.ContainsKey('HiddenDevices')) { $result.Hidden = @(ConvertFrom-MultiHex $ini['HiddenDevices']) }
+        if ($ini.ContainsKey('DeviceOrder')) { $result.Order = @(ConvertFrom-MultiHex $ini['DeviceOrder']) }
+        if ($ini.ContainsKey('HideLastKnownDevices') -and $ini['HideLastKnownDevices'].StartsWith('dword:')) {
+            $hex = $ini['HideLastKnownDevices'].Substring(6)
+            if ($hex.Length -ge 2) { $result.HideLastKnown = ([Convert]::ToUInt32($hex.Substring(0, [Math]::Min(8, $hex.Length)), 16) -ne 0) }
+        }
+        return $result
+    }
+    # Legacy installer builds stored these settings in HKCU\Software\WirelessBattery.
     $key = 'HKCU:\Software\WirelessBattery'
     if (-not (Test-Path $key)) { return $result }
     $props = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
     if (-not $props) { return $result }
-
-    if ($null -ne $props.HiddenDevices) {
-        $result.Hidden = @($props.HiddenDevices | Where-Object { $_ -ne $null -and $_ -ne '' })
-    }
-    if ($null -ne $props.DeviceOrder) {
-        $result.Order = @($props.DeviceOrder | Where-Object { $_ -ne $null -and $_ -ne '' })
-    }
-    if ($null -ne $props.HideLastKnownDevices) {
-        $result.HideLastKnown = ([int]$props.HideLastKnownDevices -ne 0)
-    }
+    if ($null -ne $props.HiddenDevices) { $result.Hidden = @($props.HiddenDevices | Where-Object { $_ -ne $null -and $_ -ne '' }) }
+    if ($null -ne $props.DeviceOrder) { $result.Order = @($props.DeviceOrder | Where-Object { $_ -ne $null -and $_ -ne '' }) }
+    if ($null -ne $props.HideLastKnownDevices) { $result.HideLastKnown = ([int]$props.HideLastKnownDevices -ne 0) }
     return $result
 }
 
@@ -431,7 +468,7 @@ function ConvertFrom-ListLine {
 # Legacy path: parse --list and apply the app settings here, because old app
 # versions do not have --json/status.json.
 function Get-DevicesFromList {
-    param([string]$Text)
+    param([string]$Text, [string]$Exe)
     if ($null -eq $Text) { return $null }
 
     $devices = New-Object System.Collections.Generic.List[object]
@@ -445,7 +482,7 @@ function Get-DevicesFromList {
         }
     }
 
-    $settings = Read-AppSettings
+    $settings = Read-AppSettings $Exe
     $visible = @($devices | Where-Object {
             $_.connected -and
             ($settings.Hidden -notcontains $_.key) -and
@@ -478,13 +515,13 @@ function Get-Devices {
     if ($ListFile) {
         if (Test-Path -LiteralPath $ListFile) {
             Write-Log 'source=--list file'
-            return Get-DevicesFromList (Get-Content -LiteralPath $ListFile -Raw -Encoding UTF8)
+            return Get-DevicesFromList (Get-Content -LiteralPath $ListFile -Raw -Encoding UTF8) $Exe
         }
         Write-Log ('ERROR: ListFile not found: ' + $ListFile)
         return $null
     }
 
-    $snapshot = Read-Snapshot (Get-SnapshotPath)
+    $snapshot = Read-Snapshot (Get-SnapshotPath $Exe)
     if ($null -ne $snapshot) {
         Write-Log 'source=snapshot'
         return $snapshot
@@ -499,7 +536,7 @@ function Get-Devices {
         }
         Write-Log 'WARN: --json produced no usable output, falling back to --list'
         $text = Invoke-AppProcess $Exe '--list'
-        return Get-DevicesFromList $text
+        return Get-DevicesFromList $text $Exe
     }
 
     Write-Log 'ERROR: BatteryHub.exe (or WirelessBattery.exe) not found and no snapshot'

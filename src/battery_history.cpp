@@ -1,3 +1,4 @@
+#include "app_paths.h"
 #include "battery_history.h"
 #include "history_model.h"
 #include "demo_history.h"
@@ -34,12 +35,7 @@ int64_t UtcNow() { return static_cast<int64_t>(std::time(nullptr)); }
 
 // Plain ASCII rows only, with a hex-encoded device key. No telemetry is uploaded.
 std::wstring HistoryPath() {
-    wchar_t appdata[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-    if (!n || n >= MAX_PATH) return {};
-    std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
-    if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
-    return folder + L"\\battery_history.tsv";
+    return apppaths::DataPath(L"battery_history.tsv");
 }
 
 bool WriteAll(HANDLE file, const std::string& data) {

@@ -1,3 +1,4 @@
+#include "settings_store.h"
 #include "app_volume.h"
 
 #include <windows.h>
@@ -491,7 +492,7 @@ void SaveRemembered() {
     std::wstring multi;
     for (auto& s : lines) multi += s + L'\0';
     multi += L'\0';
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"AppVolumes", REG_MULTI_SZ, multi.c_str(), (DWORD)(multi.size() * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, L"AppVolumes", REG_MULTI_SZ, multi.c_str(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
 void Run() {
@@ -543,12 +544,12 @@ void LoadRememberLocked() {
     if (g_rememberLoaded) return;
     g_rememberLoaded = true;
     DWORD v = 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"RememberAppVolumes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"RememberAppVolumes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     g_remember = v != 0;
     DWORD bytes = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"AppVolumes", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS && bytes) {
+    if (settings::GetValue(kSettingsKey, L"AppVolumes", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS && bytes) {
         std::vector<wchar_t> buf(bytes / sizeof(wchar_t) + 2, 0);
-        if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"AppVolumes", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &bytes) == ERROR_SUCCESS) {
+        if (settings::GetValue(kSettingsKey, L"AppVolumes", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &bytes) == ERROR_SUCCESS) {
             std::vector<std::wstring> lines;
             for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) lines.push_back(p);
             g_saved = SavedFromLines(lines);
@@ -632,7 +633,7 @@ void SetRemember(bool on) {
         g_remember = on;
     }
     DWORD v = on ? 1 : 0;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"RememberAppVolumes", REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(kSettingsKey, L"RememberAppVolumes", REG_DWORD, &v, sizeof(v));
     if (on) EnsureRunning();
     else StopIfIdle();
 }

@@ -1,5 +1,7 @@
 #include "update_core.h"
+#include <cstring>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace updates {
@@ -31,6 +33,12 @@ std::string VersionText(const Version& v) {
     return std::to_string(v.major) + "." + std::to_string(v.minor) + "." + std::to_string(v.patch);
 }
 
+std::string TagName(const Version& version) { return std::string(TagPrefix) + VersionText(version); }
+
+std::string PortableZipName(const Version& version) {
+    return std::string(TagPrefix) + VersionText(version) + "-windows-x64.zip";
+}
+
 bool ValidDigest(const std::string& digest, std::string& hex) {
     hex.clear();
     if (digest.size() != 71 || digest.compare(0, 7, "sha256:") != 0) return false;
@@ -39,6 +47,42 @@ bool ValidDigest(const std::string& digest, std::string& hex) {
         if (c >= 'A' && c <= 'F') c += 'a' - 'A';
         if (!((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9'))) return false;
         hex += c;
+    }
+    return true;
+}
+
+bool CheckSumFor(const std::string& sums, const std::string& fileName, std::string& hex) {
+    hex.clear();
+    unsigned matches = 0;
+    size_t pos = 0;
+    while (pos < sums.size()) {
+        size_t end = sums.find('\n', pos);
+        if (end == std::string::npos) end = sums.size();
+        std::string line = sums.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line.size() < 66) continue;  // 64 hex digits + separator + at least one name character
+        std::string hash;
+        bool valid = true;
+        for (size_t i = 0; i < 64; ++i) {
+            char c = line[i];
+            if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+            if (!((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9'))) { valid = false; break; }
+            hash += c;
+        }
+        if (!valid || line[64] != ' ') continue;
+        // sha256sum text mode is "<hex>  <name>"; binary mode is "<hex> *<name>".
+        if (line[65] != ' ' && line[65] != '*') continue;
+        size_t nameStart = 66;
+        if (nameStart >= line.size()) continue;
+        if (line.compare(nameStart, std::string::npos, fileName) != 0) continue;
+        ++matches;
+        hex = hash;
+    }
+    if (matches != 1) {
+        hex.clear();
+        return false;
     }
     return true;
 }
@@ -216,74 +260,112 @@ class Parser {
     }
 public:
     explicit Parser(const std::string& text) : input(text) {}
-    bool Parse(Json& out) { if (input.size() > 1024 * 1024 || !Value(out, 0)) return false; Space(); return pos == input.size(); }
+    bool Parse(Json& out) {
+        if (input.size() > MaxReleaseListBytes || !Value(out, 0)) return false;
+        Space();
+        return pos == input.size();
+    }
 };
 
-bool AssetSize(const Json& value, std::uint64_t& out) {
+bool AssetSize(const Json& value, std::uint64_t& out, std::uint64_t limit) {
     if (value.text.empty()) return false;
     out = 0;
     for (char c : value.text) {
-        if (c < '0' || c > '9' || out > (MaxDownloadBytes - (unsigned)(c - '0')) / 10) return false;
+        if (c < '0' || c > '9' || out > (limit - (unsigned)(c - '0')) / 10) return false;
         out = out * 10 + c - '0';
     }
-    return out > 0 && out <= MaxDownloadBytes;
-}
+    return out > 0 && out <= limit;
 }
 
-ReleaseResult ParseRelease(const std::string& json, const Version& current, ReleaseInfo& out) {
-    out = {};
-    Json root;
-    if (!Parser(json).Parse(root)) return ReleaseResult::Invalid;
-    const Json* tag = root.Get("tag_name", Json::String);
-    const Json* draft = root.Get("draft", Json::Boolean);
-    const Json* pre = root.Get("prerelease", Json::Boolean);
-    const Json* page = root.Get("html_url", Json::String);
-    const Json* assets = root.Get("assets", Json::Array);
-    if (!tag || !draft || !pre || !page || !assets || !ParseVersion(tag->text, out.version)) return ReleaseResult::Invalid;
-    out.tag = tag->text;
-    out.page = std::string("https://github.com/") + Repository + "/releases/tag/" + out.tag;
-    if (out.page != page->text) { out = {}; return ReleaseResult::Invalid; }
-    if (draft->boolean || pre->boolean || !Newer(out.version, current)) { out = {}; return ReleaseResult::NoUpdate; }
-    std::string name = "BatteryHub-Setup-" + VersionText(out.version) + ".exe";
-    std::string base = std::string("https://github.com/") + Repository + "/releases/download/" + out.tag + "/";
-    unsigned matches = 0, sumsMatches = 0, signatureMatches = 0;
-    for (const Json& asset : assets->array) {
+// Fills download/sha256/size/sumsUrl/sumsSize for the chosen release from its assets array.
+void ReadAssets(const Json& assets, ReleaseInfo& out) {
+    const std::string base = std::string("https://github.com/") + Repository + "/releases/download/" + out.tag + "/";
+    const std::string zipName = PortableZipName(out.version);
+    unsigned zipMatches = 0, sumsMatches = 0;
+    for (const Json& asset : assets.array) {
         const Json* assetName = asset.Get("name", Json::String);
         if (!assetName) continue;
-        // The signed checksum list and its signature: small files at their exact release URLs.
-        for (bool signature : { false, true }) {
-            const char* file = signature ? "SHA256SUMS.txt.sig" : "SHA256SUMS.txt";
-            if (assetName->text != file) continue;
-            ++(signature ? signatureMatches : sumsMatches);
+        if (assetName->text == "SHA256SUMS.txt") {
+            ++sumsMatches;
             const Json* state = asset.Get("state", Json::String);
             const Json* url = asset.Get("browser_download_url", Json::String);
             const Json* size = asset.Get("size", Json::Number);
             std::uint64_t bytes = 0;
-            if (state && state->text == "uploaded" && url && url->text == base + file && size && AssetSize(*size, bytes) &&
-                bytes <= (signature ? 1024u : 64u * 1024)) {
-                (signature ? out.signatureUrl : out.sumsUrl) = url->text;
-                (signature ? out.signatureSize : out.sumsSize) = bytes;
+            if (state && state->text == "uploaded" && url && url->text == base + "SHA256SUMS.txt" && size &&
+                AssetSize(*size, bytes, MaxSumsBytes)) {
+                out.sumsUrl = url->text;
+                out.sumsSize = bytes;
+            }
+        } else if (assetName->text == zipName) {
+            ++zipMatches;
+            const Json* state = asset.Get("state", Json::String);
+            const Json* url = asset.Get("browser_download_url", Json::String);
+            const Json* digest = asset.Get("digest", Json::String);
+            const Json* size = asset.Get("size", Json::Number);
+            std::string hash;
+            std::uint64_t bytes = 0;
+            if (state && state->text == "uploaded" && url && url->text == base + zipName &&
+                digest && ValidDigest(digest->text, hash) && size && AssetSize(*size, bytes, MaxDownloadBytes)) {
+                out.download = url->text;
+                out.sha256 = hash;
+                out.size = bytes;
             }
         }
-        if (assetName->text != name) continue;
-        ++matches;
-        const Json* state = asset.Get("state", Json::String);
-        const Json* url = asset.Get("browser_download_url", Json::String);
-        const Json* digest = asset.Get("digest", Json::String);
-        const Json* size = asset.Get("size", Json::Number);
-        std::string expected = std::string("https://github.com/") + Repository + "/releases/download/" + out.tag + "/" + name;
-        std::string hash;
-        std::uint64_t bytes = 0;
-        if (state && state->text == "uploaded" && url && url->text == expected &&
-            digest && ValidDigest(digest->text, hash) && size && AssetSize(*size, bytes)) {
-            out.download = url->text;
-            out.sha256 = hash;
-            out.size = bytes;
+    }
+    if (zipMatches != 1) {
+        out.download.clear();
+        out.sha256.clear();
+        out.size = 0;
+    }
+    if (sumsMatches != 1) {
+        out.sumsUrl.clear();
+        out.sumsSize = 0;
+    }
+}
+}  // namespace
+
+ReleaseResult ParseReleases(const std::string& json, const Version& current, ReleaseInfo& out) {
+    out = {};
+    Json root;
+    if (!Parser(json).Parse(root)) return ReleaseResult::Invalid;
+    if (root.type != Json::Array) return ReleaseResult::Invalid;
+    const std::string prefix = TagPrefix;
+    bool found = false;
+    ReleaseInfo chosen;
+    for (const Json& item : root.array) {
+        if (item.type != Json::Object) return ReleaseResult::Invalid;
+        const Json* tag = item.Get("tag_name", Json::String);
+        const Json* draft = item.Get("draft", Json::Boolean);
+        const Json* pre = item.Get("prerelease", Json::Boolean);
+        const Json* page = item.Get("html_url", Json::String);
+        const Json* assets = item.Get("assets", Json::Array);
+        if (!tag || !draft || !pre || !page || !assets) return ReleaseResult::Invalid;
+        // The repository also hosts releases of other apps; only batteryhub-v<version> concerns us.
+        if (tag->text.compare(0, prefix.size(), prefix) != 0) continue;
+        Version version;
+        if (!ParseVersion(tag->text.substr(prefix.size()), version)) continue;
+        std::string expectedPage = std::string("https://github.com/") + Repository + "/releases/tag/" + tag->text;
+        if (page->text != expectedPage) return ReleaseResult::Invalid;
+        if (draft->boolean || pre->boolean) continue;
+        if (!Newer(version, current)) continue;
+        if (!found || Newer(version, chosen.version)) {
+            chosen = {};
+            chosen.version = version;
+            chosen.tag = tag->text;
+            chosen.page = expectedPage;
+            found = true;
         }
     }
-    if (matches != 1) { out.download.clear(); out.sha256.clear(); out.size = 0; }
-    if (sumsMatches != 1) { out.sumsUrl.clear(); out.sumsSize = 0; }
-    if (signatureMatches != 1) { out.signatureUrl.clear(); out.signatureSize = 0; }
+    if (!found) return ReleaseResult::NoUpdate;
+    // Re-read the assets of the chosen release (the loop above keeps only version/tag/page).
+    for (const Json& item : root.array) {
+        const Json* tag = item.Get("tag_name", Json::String);
+        if (!tag || tag->text != chosen.tag) continue;
+        const Json* assets = item.Get("assets", Json::Array);
+        if (assets) ReadAssets(*assets, chosen);
+        break;
+    }
+    out = chosen;
     return ReleaseResult::Available;
 }
 

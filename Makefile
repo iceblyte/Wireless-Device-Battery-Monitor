@@ -7,7 +7,7 @@ CHANNEL  ?= dev
 CXXFLAGS ?= -std=c++17 -Os -Wall -Wno-missing-field-initializers -ffunction-sections -fdata-sections \
             -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
 LDFLAGS  ?= -municode -mwindows -static -s -Wl,--gc-sections
-LIBS     := -lhid -lsetupapi -lcfgmgr32 -lole32 -loleaut32 -lcomctl32 -lgdi32 -lruntimeobject -lws2_32 -lwinhttp -lbcrypt -lversion -lbluetoothapis -ld3d11 -ldxgi -ld2d1 -ldcomp -ldwmapi
+LIBS     := -lhid -lsetupapi -lcfgmgr32 -lole32 -loleaut32 -luuid -lcomctl32 -lgdi32 -lruntimeobject -lws2_32 -lwinhttp -lbcrypt -lversion -lbluetoothapis -ld3d11 -ldxgi -ld2d1 -ldcomp -ldwmapi
 
 SRC := $(wildcard src/*.cpp) $(wildcard src/drivers/*.cpp)
 OBJ := $(patsubst src/%.cpp,build/%.o,$(SRC)) build/app_res.o
@@ -34,7 +34,7 @@ build/app_res.o: res/app.rc res/app.manifest res/app.ico res/app_light.ico res/f
 clean:
 	rm -rf build BatteryHub.exe
 
-test: test-update-core test-update-win test-update-signature
+test: test-update-core test-update-win test-settings-store test-zip-archive test-autostart
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall tests/device_aliases_test.cpp -o build/device_aliases_test.exe
 	./build/device_aliases_test.exe
@@ -50,7 +50,7 @@ test: test-update-core test-update-win test-update-signature
 	./build/charge_estimate_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/voltage_charge_test.cpp -o build/voltage_charge_test.exe
 	./build/voltage_charge_test.exe
-	$(CXX) $(CXXFLAGS) tests/status_json_test.cpp src/status_json.cpp -o build/status_json_test.exe
+	$(CXX) $(CXXFLAGS) tests/status_json_test.cpp src/status_json.cpp src/app_paths.cpp -o build/status_json_test.exe
 	./build/status_json_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/armorx_trend_test.cpp -o build/armorx_trend_test.exe
 	./build/armorx_trend_test.exe
@@ -64,7 +64,7 @@ test: test-update-core test-update-win test-update-signature
 	./build/cbmouse_reader_test.exe
 	$(CXX) $(CXXFLAGS) tests/holtek_reader_test.cpp src/drivers/atk_bitmouse.cpp -o build/holtek_reader_test.exe
 	./build/holtek_reader_test.exe
-	$(CXX) $(CXXFLAGS) tests/autodetect_test.cpp src/drivers/autodetect.cpp -o build/autodetect_test.exe
+	$(CXX) $(CXXFLAGS) tests/autodetect_test.cpp src/drivers/autodetect.cpp src/app_paths.cpp -o build/autodetect_test.exe
 	./build/autodetect_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/kysona_not_compx_test.cpp -o build/kysona_not_compx_test.exe
 	./build/kysona_not_compx_test.exe
@@ -246,9 +246,9 @@ test: test-update-core test-update-win test-update-signature
 	./build/hid_events_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/g435_estimate_test.cpp -o build/g435_estimate_test.exe
 	./build/g435_estimate_test.exe
-	$(CXX) -std=c++17 -O2 -Wall tests/battery_intelligence_test.cpp src/battery_intelligence.cpp src/i18n.cpp -o build/battery_intelligence_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/battery_intelligence_test.cpp src/battery_intelligence.cpp src/i18n.cpp src/app_paths.cpp src/settings_store.cpp -o build/battery_intelligence_test.exe
 	./build/battery_intelligence_test.exe
-	$(CXX) -std=c++17 -O2 -Wall tests/dashboard_model_test.cpp src/battery_intelligence.cpp src/i18n.cpp -o build/dashboard_model_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/dashboard_model_test.cpp src/battery_intelligence.cpp src/i18n.cpp src/app_paths.cpp src/settings_store.cpp -o build/dashboard_model_test.exe
 	./build/dashboard_model_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/multi_battery_test.cpp -o build/multi_battery_test.exe
 	./build/multi_battery_test.exe
@@ -284,17 +284,27 @@ test-update-core:
 	$(CXX) -std=c++17 -O2 -Wall tests/update_core_test.cpp src/update_core.cpp -o build/update_core_test.exe
 	./build/update_core_test.exe
 
-test-update-signature: build/version.h
+test-autostart:
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall tests/update_signature_test.cpp src/update_signature.cpp -o build/update_signature_test.exe -lbcrypt
-	./build/update_signature_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/autostart_test.cpp src/autostart.cpp src/app_paths.cpp src/update_core.cpp -o build/autostart_test.exe -lole32 -luuid
+	./build/autostart_test.exe
+
+test-settings-store:
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall tests/settings_store_test.cpp src/settings_store.cpp -o build/settings_store_test.exe
+	./build/settings_store_test.exe
+
+test-zip-archive:
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall tests/zip_archive_test.cpp src/zip_archive.cpp -o build/zip_archive_test.exe
+	./build/zip_archive_test.exe
 
 test-update-win: build/version.h build/app_res.o
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall tests/update_win_test.cpp src/update_core.cpp src/update_signature.cpp src/i18n.cpp build/app_res.o \
-	    -o build/update_win_test.exe -lwinhttp -lbcrypt -lcomctl32 -lversion -lole32
+	$(CXX) -std=c++17 -O2 -Wall tests/update_win_test.cpp src/update_core.cpp src/i18n.cpp src/app_paths.cpp src/settings_store.cpp src/zip_archive.cpp build/app_res.o \
+	    -o build/update_win_test.exe -lwinhttp -lbcrypt -lcomctl32 -lversion -lole32 -luuid
 	./build/update_win_test.exe
 
 FORCE:
 
-.PHONY: clean test test-update-core test-update-win test-update-signature FORCE
+.PHONY: clean test test-update-core test-update-win test-settings-store test-zip-archive FORCE test-autostart

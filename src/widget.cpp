@@ -1,3 +1,4 @@
+#include "settings_store.h"
 #include "widget.h"
 
 #include <cctype>
@@ -66,7 +67,7 @@ const wchar_t* kSettingsKey = L"Software\\WirelessBattery";
 int LoadAlong() {
     if (g_along == -2) {
         DWORD v = 0, sz = sizeof(v);
-        g_along = RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetAlong", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS
+        g_along = settings::GetValue(kSettingsKey, L"WidgetAlong", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS
                       ? (int)std::min<DWORD>(v, 10000) : -1;
     }
     return g_along;
@@ -74,8 +75,8 @@ int LoadAlong() {
 void SaveAlong(int v) {
     g_along = v;
     DWORD d = (DWORD)v;
-    if (v >= 0) RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetAlong", REG_DWORD, &d, sizeof(d));
-    else RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetAlong");
+    if (v >= 0) settings::SetKeyValue(kSettingsKey, L"WidgetAlong", REG_DWORD, &d, sizeof(d));
+    else settings::DeleteKeyValue(kSettingsKey, L"WidgetAlong");
 }
 SIZE g_size{};
 SIZE g_paintedBarClient{};
@@ -1592,7 +1593,7 @@ void PositionMirror(Mirror& m) {
             ReleaseSRWLockShared(&g_wbLock);
         }
         DWORD off = 0, osz = sizeof(off);
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &off,
+        if (settings::GetValue(L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &off,
                          &osz) == ERROR_SUCCESS)
             edge += Px((int)off);
         int left = edge + Px(2);
@@ -1646,10 +1647,10 @@ void PositionMirror(Mirror& m) {
         ReleaseSRWLockShared(&g_wbLock);
     }
     DWORD offset = 0, sz = sizeof(offset);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset, &sz) ==
+    if (settings::GetValue(L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset, &sz) ==
         ERROR_SUCCESS)
         right -= Px((int)offset);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"SecondaryTaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset, &sz) ==
+    if (settings::GetValue(L"Software\\WirelessBattery", L"SecondaryTaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset, &sz) ==
         ERROR_SUCCESS)
         right -= Px((int)offset);
     int left = right - length - Px(2), farX = 0;
@@ -2331,7 +2332,7 @@ void Drop(bool commit) {
             std::wstring choice = target == g_taskbar ? L"main" : MonitorId(target);
             if (!choice.empty() && choice != g_choice) {
                 g_choice = choice;
-                RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetMonitor", REG_SZ, choice.c_str(),
+                settings::SetKeyValue(kSettingsKey, L"WidgetMonitor", REG_SZ, choice.c_str(),
                                 (DWORD)((choice.size() + 1) * sizeof(wchar_t)));
             }
         }
@@ -2992,7 +2993,7 @@ bool Reposition() {
         ScreenToClient(g_taskbar, &anchor);
         int top = anchor.y - g_size.cy - Px(2);
         DWORD offset = 0, osz = sizeof(offset);
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset,
+        if (settings::GetValue(L"Software\\WirelessBattery", L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &offset,
                          &osz) == ERROR_SUCCESS)
             top -= Px((int)offset);
         top = std::clamp(top, 0, (int)std::max<LONG>(0, client.bottom - g_size.cy));
@@ -3080,7 +3081,7 @@ bool Reposition() {
 
     // Optional user override in DPI-independent pixels (e.g. for custom padding).
     DWORD customOffset = 0, sz = sizeof(customOffset);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffset",
+    if (settings::GetValue(L"Software\\WirelessBattery", L"TaskbarOffset",
                      RRF_RT_REG_DWORD, nullptr, &customOffset, &sz) == ERROR_SUCCESS) {
         left -= Px((int)customOffset);
     }

@@ -1,3 +1,4 @@
+#include "app_paths.h"
 #include "battery_intelligence.h"
 #include "i18n.h"
 
@@ -14,23 +15,13 @@ namespace {
 bool g_demo = false;
 SRWLOCK g_lock = SRWLOCK_INIT;
 
-// File paths
+// File paths (inside BatteryHub's data folder)
 std::wstring ChargingHistoryPath() {
-    wchar_t appdata[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-    if (!n || n >= MAX_PATH) return {};
-    std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
-    CreateDirectoryW(folder.c_str(), nullptr);
-    return folder + L"\\charging_history.tsv";
+    return apppaths::DataPath(L"charging_history.tsv");
 }
 
 std::wstring BatteryHealthPath() {
-    wchar_t appdata[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-    if (!n || n >= MAX_PATH) return {};
-    std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
-    CreateDirectoryW(folder.c_str(), nullptr);
-    return folder + L"\\battery_health.tsv";
+    return apppaths::DataPath(L"battery_health.tsv");
 }
 
 // Active in-progress charging session tracking

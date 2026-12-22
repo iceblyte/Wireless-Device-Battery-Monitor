@@ -3,10 +3,11 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["batteryhub-v*"]
   pull_request:
+  workflow_dispatch:
 
-# Read-only by default: builds of pull requests cannot change the repository or releases.
+# Read-only by default: pull request builds cannot change the repository or releases.
 permissions:
   contents: read
 
@@ -27,10 +28,10 @@ jobs:
         run: |
           $version = '0.0.0'
           $channel = 'dev'
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            $version = $env:GITHUB_REF_NAME.Substring(1)
+          if ($env:GITHUB_REF -like 'refs/tags/batteryhub-v*') {
+            $version = $env:GITHUB_REF_NAME.Substring('batteryhub-v'.Length)
             if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Unsupported release tag' }
-            if ($env:GITHUB_REPOSITORY -eq 'krisgfx9/Wireless-Device-Battery-Monitor') { $channel = 'stable' }
+            $channel = 'stable'
           }
           "WB_VERSION=$version" >> $env:GITHUB_ENV
           "WB_CHANNEL=$channel" >> $env:GITHUB_ENV
@@ -39,48 +40,18 @@ jobs:
         shell: msys2 {0}
         run: make VERSION="$WB_VERSION" CHANNEL="$WB_CHANNEL"
 
-      - name: Test device protocols and Windows updater
+      - name: Test device protocols and updater
         shell: msys2 {0}
         run: make test VERSION="$WB_VERSION" CHANNEL="$WB_CHANNEL"
 
-      - name: Install Inno Setup
+      - name: Package portable zip and source archive
         shell: pwsh
-        run: choco install innosetup --no-progress -y
-
-      - name: Build installer and portable zip
-        shell: pwsh
-        run: |
-          ./installer/build-installer.ps1 -Version $env:WB_VERSION
-
-      - name: Fetch HeadsetControl source (GPL corresponding source for the bundled binary)
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://github.com/Sapd/HeadsetControl/releases/download/4.3.0/headsetcontrol-4.3.0.tar.gz -OutFile dist/headsetcontrol-4.3.0.tar.gz
-          if ((Get-FileHash dist/headsetcontrol-4.3.0.tar.gz -Algorithm SHA256).Hash -ne '918dcacf8aef347744b36b2d259d76880fa64b3869f0f8ef26b6576b873d28a7') { throw 'checksum mismatch' }
+        run: ./scripts/package-portable.ps1 -Version $env:WB_VERSION
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: BatteryHub
           path: dist/*
 
-  # Only this job can create a release, and only for version tags pushed by the maintainer. It makes a
-  # draft: the repository has immutable releases, so files can only be swapped (for the Authenticode-signed
-  # build) and SHA256SUMS.txt.sig added before publishing. See docs/releasing.md.
-  release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: BatteryHub
-          path: dist
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          draft: true
-          files: dist/*
-          append_body: true
-          body: |
-            Enjoying BatteryHub? Support it on [Ko-fi](https://ko-fi.com/krisgfx), [PayPal](https://www.paypal.com/paypalme/krisgfx) or [GitHub Sponsors](https://github.com/sponsors/krisgfx9).
+  # This fork does not create GitHub releases. Release assets are published to
+  # iceblyte/portable-releases with scripts/Publish-Release.ps1 (see docs/releasing.md).

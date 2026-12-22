@@ -10,7 +10,7 @@ and does not collect, track or sell any personal data. There are no ads, no anal
 Everything BatteryHub reads stays on your computer and is never sent anywhere on its own:
 
 - the battery levels, names and IDs of your devices;
-- your settings, device names you give and battery history (stored in your Windows user profile);
+- your settings, device names you give and battery history (stored in the `data` folder next to `BatteryHub.exe`, or in Scoop's `persist\batteryhub\data` folder);
 - what is playing in Now Playing and your app volumes (read from Windows, only shown in the app).
 
 ## What is sent, and only when you choose to
@@ -30,9 +30,10 @@ server receives your IP address to send the reply; BatteryHub does not add it to
 
 ## Updates
 
-The Microsoft Store version is updated by the Store and makes no update checks itself. The version from
-the website checks for new releases once a day, which only downloads the list of releases; you can turn
-this off in the menu.
+Portable and Scoop builds check `iceblyte/portable-releases` for new releases once a day, which only
+downloads the list of releases; you can turn this off in the menu. A portable copy can download and
+verify an update only after you click **Download and install**; a Scoop copy only shows the
+`scoop update batteryhub` command.
 
 ## Links
 
@@ -47,4 +48,4 @@ BatteryHub is not directed at children and does not knowingly collect informatio
 
 If this policy changes, the new version is published here with a new date. Questions or requests to delete
 something you sent: open an issue at
-<https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/issues>.
+<https://github.com/iceblyte/Wireless-Device-Battery-Monitor/issues>.

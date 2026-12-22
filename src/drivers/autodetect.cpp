@@ -39,7 +39,8 @@
 //   * Compx and Semico skip products their vendor's software assigns to another protocol
 //     (kysona_not_compx.h);
 //   * a product that never answered is asked less and less often, and one that answered a family is
-//     asked with that family only (autodetect::Memory, kept in %LOCALAPPDATA%\WirelessBattery\autodetect2.tsv).
+//     asked with that family only (autodetect::Memory, kept in <data>\autodetect2.tsv).
+#include "../app_paths.h"
 #include "drivers.h"
 #include "autodetect_policy.h"
 #include "family_readers.h"
@@ -339,12 +340,7 @@ const std::vector<FamilySpec> kFamilies = {
 };
 
 std::wstring MemoryPath() {
-    wchar_t appdata[MAX_PATH] = {};
-    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-    if (!length || length >= MAX_PATH) return {};
-    std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
-    CreateDirectoryW(folder.c_str(), nullptr);
-    return folder + L"\\autodetect2.tsv";
+    return apppaths::DataPath(L"autodetect2.tsv");
 }
 
 void LoadMemory(autodetect::Memory& memory) {

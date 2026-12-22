@@ -1,3 +1,4 @@
+#include "app_paths.h"
 #include "status_json.h"
 
 #include <windows.h>
@@ -101,15 +102,8 @@ std::string IsoTimestampNow() {
 }
 
 std::wstring StatusSnapshotPath() {
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (!n || n >= MAX_PATH) {
-        wchar_t tmp[MAX_PATH] = {};
-        DWORD m = GetTempPathW(MAX_PATH, tmp);
-        if (!m || m >= MAX_PATH) return L"WirelessBattery-status.json";  // no usable folder: current directory
-        return std::wstring(tmp) + L"WirelessBattery\\status.json";
-    }
-    return std::wstring(dir) + L"\\WirelessBattery\\status.json";
+    // Lives in BatteryHub's own data folder (portable: next to the exe, Scoop: persist).
+    return apppaths::DataPath(L"status.json");
 }
 
 bool WriteStatusSnapshot(const std::vector<StatusDevice>& devices, const std::string& source, int lowThreshold) {

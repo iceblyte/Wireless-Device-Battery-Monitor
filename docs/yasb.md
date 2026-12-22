@@ -11,7 +11,7 @@ the JSON that a YASB `CustomWidget` expects.
 
 ## How it works
 
-The app writes a snapshot to `%LOCALAPPDATA%\WirelessBattery\status.json` after every poll
+The app writes a snapshot to `data\status.json` next to `BatteryHub.exe` after every poll
 (**every 60 seconds**), and deletes it when it quits. The script reads that file when it is fresh
 (less than three minutes old), so YASB does not poll the receivers a second time while the app is
 running.
@@ -29,7 +29,7 @@ any faster.
 
 - BatteryHub (formerly Wireless Battery) with `--json` support for device types, last-known values
   and the snapshot. Older versions only work through the `--list` fallback. After the rename the
-  settings and the snapshot still live in `%LOCALAPPDATA%\WirelessBattery`.
+  settings and the snapshot live in `data\settings.ini` and `data\status.json` next to `BatteryHub.exe` (in Scoop's `persist\batteryhub\data` for a Scoop install).
 - A Nerd Font in the YASB stylesheet, e.g. `JetBrainsMono NFP` (the glyphs are from Material
   Design Icons).
 

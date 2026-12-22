@@ -1,69 +1,100 @@
-# Releasing
+# Releasing BatteryHub
 
-The app updates itself from GitHub releases, but it only installs a setup whose SHA-256 is listed in
-a `SHA256SUMS.txt` signed with the release key. That key lives on the maintainer's PC, never on
-GitHub: a hacked account, token or workflow can publish files, but not a signature the app accepts.
+BatteryHub is distributed in two places:
 
-## Once: create the release key
+- **`iceblyte/portable-releases`** holds the release assets and the release notes (tag `batteryhub-v<version>`).
+- **`iceblyte/scoop-bucket`** holds `bucket/batteryhub.json`, the Scoop manifest that installs the same zip.
 
+The fork `iceblyte/Wireless-Device-Battery-Monitor` holds the source, builds and tests and never
+creates GitHub releases itself.
+
+## Version source
+
+The version is always passed explicitly to the build and must match the executable:
+
+```powershell
+make VERSION=1.1.5 CHANNEL=stable          # builds BatteryHub.exe and build\version.h
+make test VERSION=1.1.5 CHANNEL=stable
+powershell -File scripts\verify-windows-version.ps1 -ExpectedVersion 1.1.5
 ```
-powershell -ExecutionPolicy Bypass -File scripts\new-release-key.ps1
-```
 
-- Asks for a password (12+ characters) and writes the encrypted private key to
-  `%USERPROFILE%\.wirelessbattery\release-key.wbk`.
-- Puts the public key into `src\update_public_key.h`. Commit that file. Official builds refuse
-  to compile without a key in it.
-- **Back up the key file and keep the password** (a password manager is a good place for both).
-  If either is lost, the installed apps can no longer update themselves: you would create a new
-  key and every user would have to install one release by hand.
+`VERSION` must be `MAJOR.MINOR.PATCH` (each part 0..65535) and `CHANNEL=stable` is required for the
+updater to be enabled. `scripts\package-portable.ps1 -Version 1.1.5` re-runs the version check and
+refuses to package a different executable. Tags use the same version (`batteryhub-v1.1.5`); release
+tags must follow `batteryhub-v<MAJOR>.<MINOR>.<PATCH>` because the app only looks for that prefix.
 
-## Every release
+## Assets
 
-The repository has GitHub's immutable releases turned on: once a release is published, its files
-can't be changed or added. So CI only creates a **draft**, and everything is attached before publishing.
+`powershell -File scripts\package-portable.ps1 -Version 1.1.5` writes to `dist\`:
 
-1. Build and sign locally (Authenticode, with the Certum certificate through SimplySign Desktop):
+| File | Contents |
+| --- | --- |
+| `batteryhub-v1.1.5-windows-x64.zip` | One top-level folder `batteryhub-v1.1.5-windows-x64\` with `BatteryHub.exe`, `headsetcontrol.exe`, `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt` |
+| `batteryhub-v1.1.5-source.zip` | Source of the release commit (`git archive`), GPL-3.0-only |
+| `headsetcontrol-4.3.0.tar.gz` | Corresponding source of the bundled HeadsetControl, pinned and checksum-verified |
 
+The zip layout and entry names (`/` separators, no `..`) are validated by the script with the same
+rules the portable updater applies when it extracts an update.
+
+`Publish-Release.ps1` maintains `SHA256SUMS.txt` for the zip and source archive in the
+`portable-releases` release. The app verifies the zip against both that file and the SHA-256 digest
+reported by the GitHub API before extracting it; no signing key is needed.
+
+## Steps
+
+1. Make sure the working tree is clean, on `main`, and that there are no local build artifacts
+   tracked (`BatteryHub.exe`, `build/`, `dist/`, `third_party/` are ignored build outputs).
+2. Build, test and package as shown above. Run `powershell -File scripts\package-portable.ps1 -Version 1.1.5`
+   and check the three files exist under `dist\`.
+3. Write the release notes to a file (for example `..\notes\batteryhub-v1.1.5.md`). Mention
+   portable/Scoop changes, any data migration, and the HeadsetControl source archive.
+4. Publish the release in `iceblyte/portable-releases`:
+
+   ```powershell
+   cd D:\Workplace\Dev\GitHub-Scoop\portable-releases
+   powershell -File scripts\Publish-Release.ps1 `
+       -Tag batteryhub-v1.1.5 `
+       -ZipPath ..\Wireless-Device-Battery-Monitor\dist\batteryhub-v1.1.5-windows-x64.zip `
+       -SourceArchive ..\Wireless-Device-Battery-Monitor\dist\batteryhub-v1.1.5-source.zip `
+       -NotesFile ..\notes\batteryhub-v1.1.5.md
+   gh release upload batteryhub-v1.1.5 ..\Wireless-Device-Battery-Monitor\dist\headsetcontrol-4.3.0.tar.gz
    ```
-   build.bat 1.2.3 stable
-   powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Version 1.2.3 -SignCommand "signtool sign /fd sha256 /tr http://time.certum.pl /td sha256 /sha1 <certificate thumbprint> $f"
+
+   The release is published immediately (not left as a draft). The repository's `verify-release.yml`
+   workflow runs `sha256sum -c SHA256SUMS.txt` against the published zip and source archive.
+
+5. Update `portable-releases`: add `apps/batteryhub/PROVENANCE.md` and add a BatteryHub row to the
+   application tables in `README.md` and `README.zh-CN.md` (alphabetical order, between Arke and
+   BokeCat). Commit with `docs(batteryhub): add v1.1.5 portable provenance and entry` and push.
+6. Update `scoop-bucket/bucket/batteryhub.json`:
+   - `version` to `1.1.5`
+   - `url` to `https://github.com/iceblyte/portable-releases/releases/download/batteryhub-v1.1.5/batteryhub-v1.1.5-windows-x64.zip`
+   - `hash` to the zip's SHA-256 (from `dist` / the release `SHA256SUMS.txt`)
+   - keep `extract_dir: "batteryhub-v1.1.5-windows-x64"`, `persist: data`, the
+     `shortcuts: [["BatteryHub.exe", "BatteryHub"]]` entry and the `pre_uninstall` line removing
+     `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\BatteryHub.lnk`
+   - keep `checkver`/`autoupdate` pointing at the next `batteryhub-v<version>` release and its
+     `SHA256SUMS.txt`
+
+   Commit with `feat(batteryhub): add manifest for v1.1.5` and push.
+7. Verify from a clean Windows account or machine:
+
+   ```powershell
+   scoop bucket add iceblyte https://github.com/iceblyte/scoop-bucket
+   scoop install iceblyte/batteryhub
+   Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\BatteryHub.lnk"
+   Test-Path "$env:USERPROFILE\scoop\persist\batteryhub\data"
    ```
 
-   This writes the signed setup, the portable zip and `SHA256SUMS.txt` to `dist\`.
-2. Push a version tag (`git tag v1.2.3 && git push origin v1.2.3`). CI builds and tests the same
-   commit and creates a draft release with its own, unsigned files.
-3. Replace them with the signed ones: `gh release upload v1.2.3 --clobber dist\BatteryHub-Setup-1.2.3.exe dist\BatteryHub-1.2.3-portable.zip dist\SHA256SUMS.txt`
-4. Sign the checksum list:
+   Start BatteryHub and check that `settings.ini`, `status.json`, history and other data files are
+   created under `persist\batteryhub\data`. Check the update menu says `scoop update batteryhub`.
+   Uninstall and confirm the Startup shortcut is removed. Also test a portable copy from a temporary
+   folder: `data\` appears next to `BatteryHub.exe`, and nothing is written to `HKCU\Software\WirelessBattery`
+   or the `Run` key.
 
-   ```
-   powershell -ExecutionPolicy Bypass -File scripts\sign-release.ps1 -Version 1.2.3 -SumsFile dist\SHA256SUMS.txt
-   ```
+## If a release is wrong
 
-   It shows the list, asks you to confirm, asks for the key password and writes `SHA256SUMS.txt.sig`.
-   Upload it to the draft too (`gh release upload v1.2.3 SHA256SUMS.txt.sig`).
-5. Publish the draft. From then on the app offers **Download and install**, and the announce workflow
-   posts the release on Discord.
-
-Only sign a list for a release you published yourself. The signature says "these exact files are the
-release", so signing is the step where a malicious upload would be caught.
-
-## Changing the key
-
-Run `new-release-key.ps1` with a new `-KeyFile`: it adds the new public key next to the old one in
-`src\update_public_key.h`. Release a version signed with the old key that contains both, then sign
-with the new key from the next release on and remove the old key later. A lost or leaked key
-cannot be retired this way: remove it from the header, and users of older versions have to install
-the next release by hand.
-
-## What the app checks before running a setup
-
-- The release is the repository's latest, not a draft or prerelease, and newer than the app.
-- `SHA256SUMS.txt.sig` is a valid ECDSA P-256 signature of `SHA256SUMS.txt` by a key in
-  `src\update_public_key.h` (Windows BCrypt, no third-party code).
-- The signed list names `BatteryHub-Setup-<version>.exe` exactly once, with the same SHA-256
-  that GitHub reports for the file.
-- The downloaded setup has exactly that size and SHA-256. A copy of the app then checks it again
-  right before starting it, and keeps the file locked so it cannot be swapped in between.
-- Downloads only use HTTPS to `github.com`, `objects.githubusercontent.com` and
-  `release-assets.githubusercontent.com`, with each redirect checked.
+Delete the release and its tag in `portable-releases` (`gh release delete batteryhub-v1.1.5 --yes`
+and delete the tag), keep the Scoop manifest at the last working version, and publish a new patch
+version. Never re-upload different files under the same tag: clients compare the SHA-256 with the
+release list they already fetched.

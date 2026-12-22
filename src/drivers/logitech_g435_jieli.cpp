@@ -8,6 +8,7 @@
 // While the headset is connected over Bluetooth this driver shows nothing: the Bluetooth driver reports
 // the real level. Nothing is sent to the receiver or the headset. State is kept in
 // HKCU\Software\WirelessBattery\G435.
+#include "../settings_store.h"
 #include "drivers.h"
 #include "g435_estimate.h"
 
@@ -61,13 +62,13 @@ bool IsG435Name(const std::wstring& name) {
 g435::State Load() {
     g435::State st;
     DWORD v = 0, sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"LastReal", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS && v <= 100)
+    if (settings::GetValue(kRegKey, L"LastReal", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS && v <= 100)
         st.lastReal = (int)v;
     sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"UsageSec", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+    if (settings::GetValue(kRegKey, L"UsageSec", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
         st.usageSec = v;
     sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"RateMilli", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS &&
+    if (settings::GetValue(kRegKey, L"RateMilli", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS &&
         v >= (DWORD)g435::kMinRateMilli && v <= (DWORD)g435::kMaxRateMilli)
         st.rateMilli = (int)v;
     return st;
@@ -77,9 +78,9 @@ void Save(const g435::State& st) {
     DWORD real = st.lastReal < 0 ? 0xFFFFFFFF : (DWORD)st.lastReal;
     DWORD usage = (DWORD)std::min<std::uint64_t>(st.usageSec, 0xFFFFFFFF);
     DWORD rate = (DWORD)st.rateMilli;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, L"LastReal", REG_DWORD, &real, sizeof(real));
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, L"UsageSec", REG_DWORD, &usage, sizeof(usage));
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, L"RateMilli", REG_DWORD, &rate, sizeof(rate));
+    settings::SetKeyValue(kRegKey, L"LastReal", REG_DWORD, &real, sizeof(real));
+    settings::SetKeyValue(kRegKey, L"UsageSec", REG_DWORD, &usage, sizeof(usage));
+    settings::SetKeyValue(kRegKey, L"RateMilli", REG_DWORD, &rate, sizeof(rate));
 }
 
 struct Bluetooth {

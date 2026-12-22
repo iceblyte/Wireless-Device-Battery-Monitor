@@ -1,5 +1,6 @@
 // Exercise the auto-detect pass without hardware: the family readers are stubbed, the layout
 // matching, the safety rules and the back-off are the production code.
+#include "../src/app_paths.h"
 #include "../src/drivers/autodetect_policy.h"
 #include "../src/drivers/drivers.h"
 #include "../src/drivers/family_readers.h"
@@ -180,8 +181,8 @@ static PollContext Poll(std::vector<HidColl> collections) {
     return ctx;
 }
 
-std::string ReadState(const std::wstring& sandbox) {
-    const std::wstring path = sandbox + L"\\WirelessBattery\\autodetect2.tsv";
+std::string ReadState(const std::wstring&) {
+    const std::wstring path = apppaths::DataPath(L"autodetect2.tsv");
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return {};
     char buffer[4096] = {};
@@ -198,12 +199,10 @@ int main() {
     assert(!autodetect::NeverProbe(0x3738, 0x00B0) && !autodetect::NeverProbe(0x03F0, 0x0C9D));
     assert(autodetect::NeverProbe(0x3554, 0xFA09) && autodetect::NeverProbe(0x3554, 0xFB40));
     assert(autodetect::NeverProbe(0x1915, 0xAC0B));
-    // The pass keeps its memory in %LOCALAPPDATA%\WirelessBattery: use a fresh folder, never the real one.
-    wchar_t temp[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring sandbox = std::wstring(temp) + L"autodetect_test_" + std::to_wstring(GetTickCount64());
-    CreateDirectoryW(sandbox.c_str(), nullptr);
-    SetEnvironmentVariableW(L"LOCALAPPDATA", sandbox.c_str());
+    // The pass keeps its memory in <exe dir>\data\autodetect2.tsv: start from a clean file.
+    const std::wstring statePath = apppaths::DataPath(L"autodetect2.tsv");
+    assert(!statePath.empty());
+    DeleteFileW(statePath.c_str());
 
     // Off by default: nothing is probed until the user turns it on.
     {
@@ -411,7 +410,7 @@ int main() {
         for (int poll = 0; poll < 4; poll++) assert(Poll({ echo, second }).out.empty());
         assert(semicoQueries == beforeSemico + 3);  // the 4th poll runs during the back-off
         assert(launcherQueries == beforeLauncher);  // pinned: no other family is ever tried
-        assert(ReadState(sandbox).find("semico:1A2D:0001") == std::string::npos);
+        assert(ReadState(L"").find("semico:1A2D:0001") == std::string::npos);
         semicoEcho = false;
     }
     {   // A 55 0A BLK reply is levelless every time: three polls, no entry, no confirmation.
@@ -420,7 +419,7 @@ int main() {
         for (int poll = 0; poll < 3; poll++)
             assert(Poll({ Collection(0x1234, 0x0002, L"off#col03", 0xFF90, 0x0001, 64, 64, 0) }).out.empty());
         assert(blkQueries == before + 3);
-        assert(ReadState(sandbox).find("blk:1234:0002") == std::string::npos);
+        assert(ReadState(L"").find("blk:1234:0002") == std::string::npos);
         blkOff = false;
     }
     {   // A Compx receiver whose mouse does not answer is levelless twice: still no confirmation.
@@ -429,7 +428,7 @@ int main() {
         int before = compxQueries;
         for (int poll = 0; poll < 2; poll++) assert(Poll({ compx }).out.empty());
         assert(compxQueries == before + 4);  // link + battery per poll
-        assert(ReadState(sandbox).find("compx:3333:0005") == std::string::npos);
+        assert(ReadState(L"").find("compx:3333:0005") == std::string::npos);
         compxAsleep = false;
     }
     {   // BLK skips the 10D6 ids that never answer 55 65 or are polled by their own driver.
@@ -518,7 +517,7 @@ int main() {
         compxSilent = false;
     }
     {   // What was learned is on disk.
-        const std::wstring path = sandbox + L"\\WirelessBattery\\autodetect2.tsv";
+        const std::wstring path = statePath;
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         assert(file != INVALID_HANDLE_VALUE);
         char buffer[4096] = {};
@@ -530,6 +529,7 @@ int main() {
         // Misses are never written to disk, so 32C2:0018 is absent even before any replug.
         assert(content.find("raigor:32C2:0018") == std::string::npos);
     }
+    DeleteFileW(statePath.c_str());
     std::puts("Auto-detect tests passed (bootloader names, memory on disk, back-off, known family only, Compx, Nordic status, Raigor, BLK, RACE, DriverCore, EVision, XIBERIA, NuPhy, Launcher, CBMouse, ATK Holtek, ICARUS, Sinowealth, BitMouse, Semico, Telink, YJX, exclusions, "
               "claimed, near layouts, Bluetooth, second interfaces).");
     return 0;

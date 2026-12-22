@@ -288,6 +288,17 @@ BatteryHub could not reopen. Please start it manually or repair the installation
 BatteryHub is up to date. = BatteryHub 已是最新版本。
 BatteryHub update = BatteryHub 更新
 BatteryHub will close briefly while the update is installed. = 安装更新期间 BatteryHub 将短暂关闭。
+Could not download the update's checksum list. Please try again later. = 无法下载更新的校验和列表，请稍后再试。
+The update's checksum could not be verified, so it was not installed. Your current version was kept. = 无法验证更新的校验和，因此未安装。已保留当前版本。
+Could not create a folder for the update inside BatteryHub's data folder. = 无法在 BatteryHub 的 data 文件夹中创建更新文件夹。
+The downloaded update archive could not be extracted. Your current version was kept. = 无法解压下载的更新压缩包。已保留当前版本。
+The downloaded update archive is empty. Your current version was kept. = 下载的更新压缩包为空。已保留当前版本。
+The downloaded update archive has an unexpected layout. Your current version was kept. = 下载的更新压缩包目录结构异常。已保留当前版本。
+The downloaded update archive does not contain BatteryHub.exe. Your current version was kept. = 下载的更新压缩包中不包含 BatteryHub.exe。已保留当前版本。
+This release has no installable portable ZIP yet. Please use Release notes to download it manually. = 此版本暂无可安装的便携 ZIP，请使用“发行说明”手动下载。
+This release has no installable portable ZIP yet. Open the release page to download it. = 此版本暂无可安装的便携 ZIP，请打开发行页面手动下载。
+The update could not be verified. Please use the release page to download it manually. = 无法验证此更新，请打开发行页面手动下载。
+The update did not finish. Your current version was kept. You can download the new version from the release page. = 更新未完成。已保留当前版本。你可以从发行页面下载新版本。
 Display settings = 显示器设置
 Connection: {connection} = 连接方式：{connection}
 Last reading: {age} = 最近读数：{age}

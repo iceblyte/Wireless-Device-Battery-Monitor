@@ -5,12 +5,15 @@
 
 namespace updates {
 std::wstring QuoteArgument(const std::wstring& argument);
-// Verifies the downloaded setup and starts it. Setup closes this instance, installs, and starts BatteryHub again.
-bool StartApply(HWND owner, const std::wstring& installer, const ReleaseInfo& release, HANDLE* process);
-// Setup exited while this instance kept running (it never got to close the app). Returns a message to show, or null.
-const wchar_t* SetupExited(HANDLE process, const std::wstring& installer);
-// On the start after an update: the message to show about its result, or null.
-const wchar_t* ReportFinishedUpdate(const wchar_t* commandLine);
-// Returns -1 for a normal launch, otherwise an exit code (the old --apply-update helper mode is retired).
+// stageDir: extracted portable folder of the new version (batteryhub-v<ver>-windows-x64, containing
+// BatteryHub.exe). Verifies the staged exe, starts it in --apply-update mode, and asks the current
+// instance to close; the helper waits for this process, copies the program files over the app folder
+// (never touching data\), and starts BatteryHub again.
+bool StartApply(HWND owner, const std::wstring& stageDir, const ReleaseInfo& release, HANDLE* process);
+// The apply helper exited while this instance kept running (the update did not happen). Returns a
+// message to show, or null when there is nothing to report.
+const wchar_t* ApplyExited(HANDLE process, const std::wstring& stageDir);
+// Helper mode: BatteryHub.exe --apply-update <stageDir> <appDir> <pid>.
+// Returns -1 for a normal launch, otherwise the process exit code.
 int RunApplyMode(int argc, wchar_t** argv);
 }

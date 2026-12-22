@@ -1,3 +1,4 @@
+#include "settings_store.h"
 #include "device_prefs.h"
 #include "drivers/logitech_g435_0acb.h"
 
@@ -89,11 +90,11 @@ void Load() {
     g_prefs.clear();
     g_g435Monitoring.store(G435Monitoring::Unset);
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, kValue, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS ||
+    if (settings::GetValue(kSettingsKey, kValue, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS ||
         size < 2 * sizeof(wchar_t) || size > 1024 * 1024)
         return;
     std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, kValue, RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) return;
+    if (settings::GetValue(kSettingsKey, kValue, RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) return;
     std::vector<std::wstring> entries;
     for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) entries.push_back(p);
     g_prefs = Decode(entries);
@@ -114,7 +115,7 @@ void Save() {
     }
     multi.push_back(L'\0');
     if (multi.size() == 1) multi.push_back(L'\0');
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, kValue, REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, kValue, REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
 Prefs& Get(const std::wstring& key) { return g_prefs[key]; }

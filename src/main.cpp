@@ -1,4 +1,7 @@
 // BatteryHub - tray app showing the battery level of wireless mice, headsets and Bluetooth devices.
+#include "app_paths.h"
+#include "autostart.h"
+#include "settings_store.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -58,7 +61,6 @@
 #include "headset_settings.h"
 #include "drivers/headsetcontrol.h"
 #include "now_playing.h"
-#include "packaged.h"
 
 void SetAutoDetectEnabled(bool on);  // src/drivers/autodetect.cpp
 #include "app_volume.h"
@@ -82,7 +84,6 @@ constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
 constexpr UINT_PTR TIMER_RESUME = 4;
 constexpr UINT_PTR TIMER_MIXER_HOVER = 5;  // while the mouse is over the mixer tray icon: has it left?
-constexpr UINT_PTR TIMER_TRAY_PROMOTE = 6;  // a tray icon the user just turned on: move it out of the overflow
 constexpr GUID kConsoleDisplayStateGuid = {
     0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 }
 };
@@ -148,12 +149,10 @@ const int kIconColors[] = { 0xE81123, 0xF7630C, 0xFFB900, 0x16C60C, 0x0078D4, 0x
 const wchar_t* const kIconColorNames[] = { L"Red", L"Orange", L"Yellow", L"Green", L"Blue", L"Teal", L"Purple", L"Pink" };
 // "Red at or below" levels; 15 is the default.
 const int kWarnLevels[] = { 50, 40, 30, 20, 15, 10, 5 };
-// Where every release is listed, for "Install another version...".
-const wchar_t* kReleasesPage = L"https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/releases";
+// Where every portable release is listed, for "Install another version...".
+const wchar_t* kReleasesPage = L"https://github.com/iceblyte/portable-releases/releases";
 
 const wchar_t* kAppName = L"BatteryHub";
-const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const wchar_t* kRunValue = L"WirelessBattery";
 
 const wchar_t* kSettingsKey = L"Software\\WirelessBattery";
 
@@ -236,7 +235,7 @@ std::atomic<DWORD> g_pollIntervalMs{ 60 * 1000 };  // set from the menu, read by
 bool g_trackSince = false, g_trackAwake = false;  // "Battery tracking" menu, off by default
 bool g_trackEmpty = false;  // Display settings: time to empty in the menu and tooltips, off by default
 bool g_demo = false;         // --demo (see DemoDevices)
-bool g_trace = false;        // --trace: one line per poll in %TEMP%\wirelessbattery-trace.log (PR #303)
+bool g_trace = false;        // --trace: one line per poll in data\wirelessbattery-trace.log (PR #303)
 std::atomic<long> g_lastCount{ 0 };  // devices in the previous poll, to spot one that went missing
 
 // Battery tracking: when each device was last charged and roughly how long it was awake since.
@@ -339,7 +338,7 @@ void TrackCharge(TrayEntry& e, const DeviceStatus& s, ULONGLONG sampleMs) {
     ChargeRecord& r = e.chargeRecord;
     if (!e.chargeLoaded) {
         DWORD sz = sizeof(r);
-        LSTATUS st = RegGetValueW(HKEY_CURRENT_USER, kTrackerKey, s.key.c_str(), RRF_RT_REG_BINARY, nullptr, &r, &sz);
+        LSTATUS st = settings::GetValue(kTrackerKey, s.key.c_str(), RRF_RT_REG_BINARY, nullptr, &r, &sz);
         if (st != ERROR_SUCCESS || sz != sizeof(r))
             r = ChargeRecord{};
         e.chargeLoaded = true;
@@ -354,7 +353,7 @@ void TrackCharge(TrayEntry& e, const DeviceStatus& s, ULONGLONG sampleMs) {
     }
     if (awake) r.lastPct = s.percent;
     if (memcmp(&before, &r, sizeof(r)) != 0)
-        RegSetKeyValueW(HKEY_CURRENT_USER, kTrackerKey, s.key.c_str(), REG_BINARY, &r, sizeof(r));
+        settings::SetKeyValue(kTrackerKey, s.key.c_str(), REG_BINARY, &r, sizeof(r));
 }
 
 std::wstring Duration(ULONGLONG sec) {
@@ -375,18 +374,18 @@ std::wstring DisplayName(const TrayEntry& e) {
 
 void LoadAliases() {
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceAliases", RRF_RT_REG_MULTI_SZ,
+    if (settings::GetValue(kSettingsKey, L"DeviceAliases", RRF_RT_REG_MULTI_SZ,
                      nullptr, nullptr, &size) != ERROR_SUCCESS) return;
     if (size < 2 * sizeof(wchar_t) || size > 128 * 1024 || size % sizeof(wchar_t)) return;
     std::vector<wchar_t> data(size / sizeof(wchar_t), 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceAliases", RRF_RT_REG_MULTI_SZ,
+    if (settings::GetValue(kSettingsKey, L"DeviceAliases", RRF_RT_REG_MULTI_SZ,
                      nullptr, data.data(), &size) == ERROR_SUCCESS)
         g_aliases = aliases::Decode(data.data(), size / sizeof(wchar_t));
 }
 
 void SaveAliases() {
     auto data = aliases::Encode(g_aliases);
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceAliases", REG_MULTI_SZ,
+    settings::SetKeyValue(kSettingsKey, L"DeviceAliases", REG_MULTI_SZ,
                     data.data(), (DWORD)(data.size() * sizeof(wchar_t)));
 }
 
@@ -493,21 +492,15 @@ class MenuIcons {
     std::vector<HBITMAP> bitmaps_;
 };
 
-std::wstring ExePath() {
-    wchar_t p[MAX_PATH];
-    GetModuleFileNameW(nullptr, p, MAX_PATH);
-    return p;
-}
-
 // Devices the user chose to hide (by key), stored as a REG_MULTI_SZ.
 std::set<std::wstring> g_hidden;
 
 void LoadHidden() {
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"HiddenDevices", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || !size)
+    if (settings::GetValue(kSettingsKey, L"HiddenDevices", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || !size)
         return;
     std::vector<wchar_t> buf(size / sizeof(wchar_t) + 1, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"HiddenDevices", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
+    if (settings::GetValue(kSettingsKey, L"HiddenDevices", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
         return;
     for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) g_hidden.insert(p);
 }
@@ -516,7 +509,7 @@ void SaveHidden() {
     std::wstring multi;
     for (const auto& k : g_hidden) { multi += k; multi.push_back(L'\0'); }
     multi.push_back(L'\0');
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"HiddenDevices", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, L"HiddenDevices", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
 bool IsHidden(const std::wstring& key) { return g_hidden.count(key) != 0; }
@@ -527,10 +520,10 @@ std::vector<std::wstring> g_order;
 
 void LoadOrder() {
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceOrder", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || !size)
+    if (settings::GetValue(kSettingsKey, L"DeviceOrder", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || !size)
         return;
     std::vector<wchar_t> buf(size / sizeof(wchar_t) + 1, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceOrder", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
+    if (settings::GetValue(kSettingsKey, L"DeviceOrder", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
         return;
     for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) g_order.push_back(p);
 }
@@ -540,7 +533,7 @@ void SaveOrder() {
     std::wstring multi;
     for (const auto& k : g_order) { multi += k; multi.push_back(L'\0'); }
     multi.push_back(L'\0');
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceOrder", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, L"DeviceOrder", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
 bool IsEntryHidden(const TrayEntry& e) {
@@ -562,13 +555,13 @@ bool ShouldDim(const DeviceStatus& s) {
 
 bool LoadBoolSetting(const wchar_t* name, bool defaultVal) {
     DWORD v = defaultVal ? 1 : 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, name, RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, name, RRF_RT_REG_DWORD, nullptr, &v, &sz);
     return v != 0;
 }
 
 void SaveBoolSetting(const wchar_t* name, bool on) {
     DWORD v = on ? 1 : 0;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, name, REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(kSettingsKey, name, REG_DWORD, &v, sizeof(v));
 }
 
 // A REG_MULTI_SZ with one "device-key<TAB>threshold" entry per override.
@@ -577,10 +570,10 @@ std::map<std::wstring, int> g_alertOverrides;
 
 void LoadAlertThresholds() {
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"AlertThresholds", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS ||
+    if (settings::GetValue(kSettingsKey, L"AlertThresholds", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS ||
         size < 2 * sizeof(wchar_t) || size > 128 * 1024) return;
     std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"AlertThresholds", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
+    if (settings::GetValue(kSettingsKey, L"AlertThresholds", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
         return;
     size_t limit = size / sizeof(wchar_t);
     for (size_t i = 0; i < limit && buf[i];) {
@@ -608,7 +601,7 @@ void SaveAlertThresholds() {
     }
     multi.push_back(L'\0');
     if (multi.size() == 1) multi.push_back(L'\0');
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"AlertThresholds", REG_MULTI_SZ,
+    settings::SetKeyValue(kSettingsKey, L"AlertThresholds", REG_MULTI_SZ,
                     multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
@@ -628,13 +621,13 @@ void SaveMakeRoom(bool on) { SaveBoolSetting(L"MakeRoomForOtherWidgets", on); }
 // Signed: stored as a DWORD, read back as int, so negative values move the widget towards the tray.
 int LoadTaskbarOffset() {
     DWORD v = 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"TaskbarOffset", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     return (int)v;
 }
 void SaveTaskbarOffset(int px) {
     DWORD v = (DWORD)px;
-    if (px) RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"TaskbarOffset", REG_DWORD, &v, sizeof(v));
-    else RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"TaskbarOffset");
+    if (px) settings::SetKeyValue(kSettingsKey, L"TaskbarOffset", REG_DWORD, &v, sizeof(v));
+    else settings::DeleteKeyValue(kSettingsKey, L"TaskbarOffset");
 }
 void SaveRecordHistory(bool on) { SaveBoolSetting(L"RecordBatteryHistory", on); }
 bool LoadRuntimeWidget() { return LoadBoolSetting(L"EstimatedRuntimeInWidget", false); }
@@ -644,12 +637,12 @@ void SaveWidgetBackground(bool on) { SaveBoolSetting(L"WidgetBackground", on); }
 std::wstring LoadWidgetMonitor() {
     wchar_t buf[512] = {};
     DWORD size = sizeof(buf) - sizeof(wchar_t);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetMonitor", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS && buf[0])
+    if (settings::GetValue(kSettingsKey, L"WidgetMonitor", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS && buf[0])
         return buf;
     return LoadBoolSetting(L"OtherTaskbars", true) ? L"all" : L"main";  // the earlier on/off toggle
 }
 void SaveWidgetMonitor(const std::wstring& v) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetMonitor", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, L"WidgetMonitor", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
 }
 void SetWidgetMonitor(const std::wstring& v) {
     g_widgetMonitor = v;
@@ -660,7 +653,7 @@ void SetWidgetMonitor(const std::wstring& v) {
 // when both were on), which are read once when the new value is not there yet.
 widget::Style LoadWidgetStyle() {
     DWORD v = 0, sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetStyle", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+    if (settings::GetValue(kSettingsKey, L"WidgetStyle", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
         return v == (DWORD)widget::Style::CompactPercent ? widget::Style::CompactPercent
              : v == (DWORD)widget::Style::CompactBar     ? widget::Style::CompactBar
              : v == (DWORD)widget::Style::Ring           ? widget::Style::Ring : widget::Style::Icon;
@@ -669,9 +662,9 @@ widget::Style LoadWidgetStyle() {
 }
 void SaveWidgetStyle(widget::Style style) {
     DWORD v = (DWORD)style;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"WidgetStyle", REG_DWORD, &v, sizeof(v));
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"StackedLayout");
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"RingStyle");
+    settings::SetKeyValue(kSettingsKey, L"WidgetStyle", REG_DWORD, &v, sizeof(v));
+    settings::DeleteKeyValue(kSettingsKey, L"StackedLayout");
+    settings::DeleteKeyValue(kSettingsKey, L"RingStyle");
 }
 bool LoadShowPercentSign() { return LoadBoolSetting(L"ShowPercentSign", true); }
 void SaveShowPercentSign(bool on) { SaveBoolSetting(L"ShowPercentSign", on); }
@@ -679,14 +672,14 @@ bool LoadConnectionIcons() { return LoadBoolSetting(L"ConnectionIcons", false); 
 void SaveConnectionIcons(bool on) { SaveBoolSetting(L"ConnectionIcons", on); }
 widget::VerticalPlace LoadVerticalPlace() {
     DWORD v = 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"VerticalPlace", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"VerticalPlace", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     return v == 1 ? widget::VerticalPlace::Top : v == 2 ? widget::VerticalPlace::AboveTray
          : v == 3 ? widget::VerticalPlace::Bottom : widget::VerticalPlace::Auto;
 }
 void SaveVerticalPlace(widget::VerticalPlace p) {
     DWORD v = p == widget::VerticalPlace::Top ? 1 : p == widget::VerticalPlace::AboveTray ? 2
               : p == widget::VerticalPlace::Bottom ? 3 : 0;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"VerticalPlace", REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(kSettingsKey, L"VerticalPlace", REG_DWORD, &v, sizeof(v));
 }
 bool LoadFarLeft() { return LoadBoolSetting(L"WidgetFarLeft", false); }
 void SaveFarLeft(bool on) { SaveBoolSetting(L"WidgetFarLeft", on); }
@@ -699,13 +692,13 @@ void SaveRingWhenCrowded(bool on) { SaveBoolSetting(L"RingWhenCrowded", on); }
 // Signed, stored as a DWORD: negative moves the content up.
 int LoadHeightOffset() {
     DWORD v = 0, sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffsetY", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
+    if (settings::GetValue(L"Software\\WirelessBattery", L"TaskbarOffsetY", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
         return 0;
     return std::clamp((int)v, -40, 40);
 }
 void SaveHeightOffset(int px) {
     DWORD v = (DWORD)px;
-    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\WirelessBattery", L"TaskbarOffsetY", REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(L"Software\\WirelessBattery", L"TaskbarOffsetY", REG_DWORD, &v, sizeof(v));
 }
 bool LoadBrandColors() { return LoadBoolSetting(L"BrandColors", false); }
 void SaveBrandColors(bool on) { SaveBoolSetting(L"BrandColors", on); }
@@ -717,35 +710,21 @@ bool LoadTrackEmpty() { return LoadBoolSetting(L"TrackTimeToEmpty", false); }
 void SaveTrackEmpty(bool on) { SaveBoolSetting(L"TrackTimeToEmpty", on); }
 DWORD LoadPollSeconds() {
     DWORD v = 60, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"PollIntervalSeconds", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"PollIntervalSeconds", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     return std::clamp<DWORD>(v, 30, 24 * 60 * 60);
 }
 void SavePollSeconds(DWORD seconds) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"PollIntervalSeconds", REG_DWORD, &seconds, sizeof(seconds));
+    settings::SetKeyValue(kSettingsKey, L"PollIntervalSeconds", REG_DWORD, &seconds, sizeof(seconds));
 }
 
+// Start with Windows is a shortcut in the user's Startup folder (no registry):
+// %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\BatteryHub.lnk
 bool AutostartEnabled() {
-    if (packaged::IsPackaged()) return false;  // the startup task is managed in Windows settings
-    wchar_t buf[MAX_PATH * 2];
-    DWORD sz = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, buf, &sz) != ERROR_SUCCESS) return false;
-    return _wcsicmp(buf, (L"\"" + ExePath() + L"\"").c_str()) == 0;
+    return autostart::Enabled();
 }
 
 void SetAutostart(bool on) {
-    if (packaged::IsPackaged()) {  // MSIX: the manifest's startup task, switched on or off by the user in Windows
-        ShellExecuteW(nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
-        return;
-    }
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
-    if (on) {
-        std::wstring v = L"\"" + ExePath() + L"\"";
-        RegSetValueExW(k, kRunValue, 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
-    } else {
-        RegDeleteValueW(k, kRunValue);
-    }
-    RegCloseKey(k);
+    autostart::SetEnabled(on);
 }
 
 // ---- icon rendering ---------------------------------------------------------------------------
@@ -1056,12 +1035,12 @@ void ShowAppNotice(const std::wstring& title, const std::wstring& message) {
 void LoadBindings() {
     g_bindings.clear();
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS) {
+    if (settings::GetValue(kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS) {
         g_bindings = hotkeys::DefaultBindings(LoadBoolSetting(L"MicMuteHotkey", false), LoadBoolSetting(L"DeafenHotkey", false));
         return;
     }
     std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) return;
+    if (settings::GetValue(kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) return;
     for (const wchar_t* p = buf.data(); *p && (int)g_bindings.size() < MAX_HOTKEYS; p += wcslen(p) + 1) {
         hotkeys::Binding b;
         if (hotkeys::FromLine(p, b)) g_bindings.push_back(b);
@@ -1076,7 +1055,7 @@ void SaveBindings() {
     }
     if (multi.empty()) multi.push_back(L'\0');
     multi.push_back(L'\0');
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
+    settings::SetKeyValue(kSettingsKey, L"Hotkeys", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
 void DropHotkeys() {
@@ -1191,78 +1170,16 @@ void UpdateMicWatch() {
     else audio_mute::Unwatch();
 }
 
-// Windows 11 puts every new tray icon in the hidden overflow (^) menu, so an icon the user just turned on
-// from our menu seems not to appear. The shell keeps one HKCU\Control Panel\NotifyIconSettings\<n> key per
-// icon (executable path + uID), written shortly after NIM_ADD; IsPromoted = 1 there is the same as switching
-// it on under Settings > Personalization > Taskbar > Other system tray icons, and Explorer applies it at once.
-// Only called when the user turns an icon on, never at start-up, so hiding it again in Settings sticks.
-std::set<UINT> g_promotePending;
-int g_promoteTries = 0;
-
-bool SamePath(std::wstring a, const std::wstring& b) {
-    if (a.size() > 38 && a[0] == L'{' && a[37] == L'}') {  // "{known folder GUID}\rest"
-        GUID id;
-        PWSTR base = nullptr;
-        if (SUCCEEDED(CLSIDFromString(a.substr(0, 38).c_str(), &id)) &&
-            SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &base)))
-            a = std::wstring(base) + a.substr(38);
-        CoTaskMemFree(base);
-    }
-    return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
-}
-
-bool PromoteTrayIcon(UINT uid) {
-    wchar_t exe[MAX_PATH];
-    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
-    HKEY root;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\NotifyIconSettings", 0, KEY_READ, &root) != ERROR_SUCCESS)
-        return false;
-    bool found = false;
-    wchar_t name[64];
-    for (DWORD i = 0;; ++i) {
-        DWORD len = ARRAYSIZE(name);
-        if (RegEnumKeyExW(root, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
-        HKEY k;
-        if (RegOpenKeyExW(root, name, 0, KEY_READ | KEY_SET_VALUE, &k) != ERROR_SUCCESS) continue;
-        DWORD id = 0, size = sizeof(id);
-        wchar_t path[MAX_PATH * 2] = {};
-        DWORD psize = sizeof(path) - sizeof(wchar_t);
-        if (RegGetValueW(k, nullptr, L"UID", RRF_RT_REG_DWORD, nullptr, &id, &size) == ERROR_SUCCESS && id == uid &&
-            RegGetValueW(k, nullptr, L"ExecutablePath", RRF_RT_REG_SZ, nullptr, path, &psize) == ERROR_SUCCESS &&
-            SamePath(path, exe)) {
-            DWORD one = 1;
-            RegSetValueExW(k, L"IsPromoted", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one));
-            found = true;
-        }
-        RegCloseKey(k);
-        if (found) break;
-    }
-    RegCloseKey(root);
-    return found;
-}
-
-// Explorer writes the key a moment after the icon is added, so this retries for a few seconds.
-void PromoteTrayIconSoon(UINT uid) {
-    g_promotePending.insert(uid);
-    g_promoteTries = 0;
-    SetTimer(g_hwnd, TIMER_TRAY_PROMOTE, 500, nullptr);
-}
-
-void PromoteTick() {
-    for (auto it = g_promotePending.begin(); it != g_promotePending.end();)
-        it = PromoteTrayIcon(*it) ? g_promotePending.erase(it) : std::next(it);
-    if (g_promotePending.empty() || ++g_promoteTries >= 20) {
-        g_promotePending.clear();
-        KillTimer(g_hwnd, TIMER_TRAY_PROMOTE);
-    }
-}
+// Windows 11 hides new tray icons in the overflow (^) menu. Upstream promoted them by writing
+// HKCU\Control Panel\NotifyIconSettings\<n>\IsPromoted; this portable/Scoop build never writes the
+// registry, so on Windows 11 enable BatteryHub under Settings > Personalization > Taskbar >
+// Other system tray icons once. Windows remembers that choice itself.
 
 void SetMicIcon(bool on) {
     g_micIcon = on;
     SaveBoolSetting(L"MicTrayIcon", on);
     UpdateMicWatch();
     RefreshMic();
-    if (on) PromoteTrayIconSoon(MIC_ICON_ID);
 }
 
 // Shows, updates or removes the volume mixer tray icon: the speaker glyph for the default playback device's
@@ -1346,7 +1263,6 @@ void SetMixerIcon(bool on) {
     if (on) app_volume::Subscribe(g_hwnd, WM_MIXER_STATE);
     else { app_volume::Unsubscribe(g_hwnd); WatchMixerWheel(false); }
     UpdateMixerIcon(true);
-    if (on) PromoteTrayIconSoon(MIXER_ICON_ID);
 }
 
 void SetMicInStrip(bool on) {
@@ -1754,11 +1670,7 @@ void JoinConnections(std::vector<DeviceStatus>& results) {
 }
 
 void DeleteTrackerRecord(const std::wstring& key) {
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kTrackerKey, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
-        RegDeleteValueW(k, key.c_str());
-        RegCloseKey(k);
-    }
+    settings::DeleteKeyValue(kTrackerKey, key.c_str());
 }
 
 // Deletes a device's recorded readings, charging sessions and battery-tracking record.
@@ -2162,14 +2074,14 @@ void SetBrandColors(bool on) {
 void SetChargeLimit(int limit) {
     g_chargeLimit = limit;
     DWORD v = (DWORD)limit;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"ChargeLimitAlert", REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(kSettingsKey, L"ChargeLimitAlert", REG_DWORD, &v, sizeof(v));
     for (auto& [k, e] : g_entries) e.limitWarned = false;
 }
 
 // DefaultAlertThreshold: -1 = off; missing or invalid = 20%.
 int LoadDefaultThreshold() {
     DWORD v = 0, sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"DefaultAlertThreshold", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
+    if (settings::GetValue(kSettingsKey, L"DefaultAlertThreshold", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
         return alerts::kDefaultThreshold;
     return alerts::ValidOverride((int)v) ? (int)v : alerts::kDefaultThreshold;
 }
@@ -2186,8 +2098,8 @@ void SetDefaultThreshold(int threshold) {
     if (!alerts::ValidOverride(threshold) || threshold == g_defaultThreshold) return;
     g_defaultThreshold = threshold;
     DWORD v = (DWORD)threshold;
-    if (threshold == alerts::kDefaultThreshold) RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"DefaultAlertThreshold");
-    else RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"DefaultAlertThreshold", REG_DWORD, &v, sizeof(v));
+    if (threshold == alerts::kDefaultThreshold) settings::DeleteKeyValue(kSettingsKey, L"DefaultAlertThreshold");
+    else settings::SetKeyValue(kSettingsKey, L"DefaultAlertThreshold", REG_DWORD, &v, sizeof(v));
     for (auto& [k, e] : g_entries)
         if (alerts::OverrideFor(g_alertOverrides, k) == alerts::kUseDefault) RearmLowAlert(k);
     SetEvent(g_refreshEvt);
@@ -2220,7 +2132,7 @@ void ClearAllHistory() {
 
 int LoadChargeLimit() {
     DWORD v = 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"ChargeLimitAlert", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"ChargeLimitAlert", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     for (int l : alerts::kChargeLimits)
         if ((int)v == l) return l;
     return 0;
@@ -2338,11 +2250,10 @@ void PrefsChanged() {
 // --trace: a free-form line in the trace log (any thread).
 void TraceText(const std::wstring& text) {
     if (!g_trace) return;
-    wchar_t path[MAX_PATH];
-    if (!GetTempPathW(MAX_PATH, path)) return;
-    wcscat_s(path, L"wirelessbattery-trace.log");
+    std::wstring path = apppaths::DataPath(L"wirelessbattery-trace.log");
+    if (path.empty()) return;
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
     fwprintf(f, L"%02d:%02d:%02d.%03d  %ls\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, text.c_str());
@@ -2356,7 +2267,7 @@ struct IdleNotice { std::wstring key, name; int minutes; };
 
 int LoadIdleMinutes() {
     DWORD v = 0, sz = sizeof(v);
-    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    settings::GetValue(kSettingsKey, L"IdleControllerDisconnectMinutes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
     return controller_idle::ValidInterval(v);
 }
 
@@ -2379,7 +2290,7 @@ void UpdateIdleTargets() {
 void SetIdleMinutes(int minutes) {
     g_idleMinutes = controller_idle::ValidInterval((std::uint32_t)minutes);
     DWORD v = (DWORD)g_idleMinutes;
-    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", REG_DWORD, &v, sizeof(v));
+    settings::SetKeyValue(kSettingsKey, L"IdleControllerDisconnectMinutes", REG_DWORD, &v, sizeof(v));
     UpdateIdleTargets();
 }
 
@@ -2611,11 +2522,10 @@ void AppendHeadsetSettings(HMENU sub, const std::wstring& key, const hsc::Info& 
 
 void TraceLine(const std::wstring& text) {
     if (!g_trace) return;
-    wchar_t path[MAX_PATH];
-    if (!GetTempPathW(MAX_PATH, path)) return;
-    wcscat_s(path, L"wirelessbattery-trace.log");
+    std::wstring path = apppaths::DataPath(L"wirelessbattery-trace.log");
+    if (path.empty()) return;
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
     fwprintf(f, L"%02d:%02d:%02d.%03d  %ls\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, text.c_str());
@@ -3132,8 +3042,7 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
     AppendMenuW(m, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
-    if (packaged::IsPackaged()) AppendMenuW(m, MF_STRING, ID_AUTOSTART, T(L"Start with Windows (Windows settings)..."));
-    else AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
+    AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
     AppendMenuW(m, MF_STRING, ID_REPORT, T(L"Request support for a device..."));
     AppendMenuW(m, MF_STRING, ID_REPORT_BUG, T(L"Report a bug..."));
     AppendMenuW(m, MF_STRING | (g_autoDetect ? MF_CHECKED : 0), ID_AUTO_DETECT, T(L"Try to read unknown devices (experimental)"));
@@ -3141,13 +3050,11 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     const auto versionLabel = TF(L"Current version: {version}", { { L"version", appversion::wide } });
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, versionLabel.c_str());
-    if (!packaged::IsPackaged()) {  // the Microsoft Store updates the packaged app
-        AppendMenuW(m, MF_STRING | (updates::Busy() ? MF_GRAYED : 0), ID_UPDATE, updates::MenuLabel().c_str());
-        AppendMenuW(m, MF_STRING, ID_INSTALL_OTHER, T(L"Install another version..."));
-        UINT updateFlags = MF_STRING | (updates::AutomaticEnabled() ? MF_CHECKED : 0) |
-                           (updates::Supported() ? 0 : MF_GRAYED);
-        AppendMenuW(m, updateFlags, ID_AUTO_UPDATE, T(L"Automatically check for updates"));
-    }
+    AppendMenuW(m, MF_STRING | (updates::Busy() ? MF_GRAYED : 0), ID_UPDATE, updates::MenuLabel().c_str());
+    AppendMenuW(m, MF_STRING, ID_INSTALL_OTHER, T(L"Install another version..."));
+    UINT updateFlags = MF_STRING | (updates::AutomaticEnabled() ? MF_CHECKED : 0) |
+                       (updates::Supported() ? 0 : MF_GRAYED);
+    AppendMenuW(m, updateFlags, ID_AUTO_UPDATE, T(L"Automatically check for updates"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ID_EXIT, T(L"Exit"));
     icons.Set(m, ID_DASHBOARD, false, 0xF246);       // ViewDashboard
@@ -3696,11 +3603,10 @@ std::vector<DeviceStatus> PollWithRetry() {
 // receivers actually answered.
 void TracePoll(const std::vector<DeviceStatus>& v) {
     if (!g_trace) return;
-    wchar_t path[MAX_PATH];
-    if (!GetTempPathW(MAX_PATH, path)) return;
-    wcscat_s(path, L"wirelessbattery-trace.log");
+    std::wstring path = apppaths::DataPath(L"wirelessbattery-trace.log");
+    if (path.empty()) return;
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
     fwprintf(f, L"%02d:%02d:%02d.%03d  poll: %zu device(s)", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, v.size());
@@ -3960,7 +3866,6 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == TIMER_DEBOUNCE) { KillTimer(h, TIMER_DEBOUNCE); SetEvent(g_refreshEvt); }
             if (wp == TIMER_MIXER_HOVER && !CursorOnMixerIcon()) WatchMixerWheel(false);
-            if (wp == TIMER_TRAY_PROMOTE) PromoteTick();
             if (wp == TIMER_RESUME) {
                 KillTimer(h, TIMER_RESUME);
                 RequestMonitor(refresh_policy::Mode::Resume, std::move(g_awakeBeforeSleep));
@@ -4059,10 +3964,9 @@ int ListToConsole(bool dump, bool text = false) {
         // Also saved to a file: PowerShell does not wait for this windowed exe, so console output can end up
         // after the prompt or get lost, and a double-click has no console at all.
         std::wstring text = DumpHidCollections();
-        wchar_t path[MAX_PATH] = {};
-        GetTempPathW(MAX_PATH, path);
-        wcscat_s(path, L"BatteryHub-dump.txt");
-        HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        std::wstring path = apppaths::DataPath(L"BatteryHub-dump.txt");
+        if (path.empty()) return 1;
+        HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f != INVALID_HANDLE_VALUE) {
             std::wstring crlf;
             for (wchar_t ch : text) crlf += ch == L'\n' ? std::wstring(L"\r\n") : std::wstring(1, ch);
@@ -4077,7 +3981,7 @@ int ListToConsole(bool dump, bool text = false) {
             write(text);
             write(std::wstring(L"\nAlso saved to ") + path + L"\n");
         } else {
-            ShellExecuteW(nullptr, L"open", path, nullptr, nullptr, SW_SHOWNORMAL);  // no console: show the file
+            ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);  // no console: show the file
         }
         return 0;
     }
@@ -4190,6 +4094,24 @@ int EventsToConsole(const wchar_t* args) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
+    // Update apply helper mode runs before the data folder is needed: it is started from the
+    // extracted staging folder and copies the new program files over the app folder.
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    int applyResult = argv ? updates::RunApplyMode(argc, argv) : -1;
+    if (argv) LocalFree(argv);
+    if (applyResult >= 0) return applyResult;
+    // Portable/Scoop build: every setting and data file lives in <exe dir>\data.
+    // Never fall back to %APPDATA%, %LOCALAPPDATA%, %TEMP% or the registry.
+    if (!apppaths::EnsureDataDir()) {
+        MessageBoxW(nullptr,
+                    L"BatteryHub keeps its settings and data in a \"data\" folder next to BatteryHub.exe, "
+                    L"but that folder could not be created or written to.\n\n"
+                    L"Move BatteryHub to a folder you can write to (for example under your user profile) and start it again.",
+                    L"BatteryHub", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    settings::Init(apppaths::DataDir());
     if (cmdLine && wcsstr(cmdLine, L"--events")) return EventsToConsole(cmdLine);
     if (cmdLine && wcsstr(cmdLine, L"--json")) return ListJson();
     if (cmdLine && wcsstr(cmdLine, L"--help")) {
@@ -4202,16 +4124,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
                     L"--report Open the \"Request support for a device\" window\n"
                     L"--report-bug Open the \"Report a bug\" window\n"
                     L"--demo   Show sample devices\n"
-                    L"--trace  Log every poll to %TEMP%\\wirelessbattery-trace.log\n"
+                    L"--trace  Log every poll to data\\wirelessbattery-trace.log\n"
                     L"--quit   Quit a running instance",
                     L"BatteryHub", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
-    int argc = 0;
-    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    int applyResult = argv ? updates::RunApplyMode(argc, argv) : -1;
-    if (argv) LocalFree(argv);
-    if (applyResult >= 0) return applyResult;
     if (cmdLine && wcsstr(cmdLine, L"--list")) return ListToConsole(false);
     if (cmdLine && wcsstr(cmdLine, L"--text")) return ListToConsole(false, true);
     if (cmdLine && wcsstr(cmdLine, L"--dump")) return ListToConsole(true);

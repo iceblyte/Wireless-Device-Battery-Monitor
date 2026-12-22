@@ -292,6 +292,17 @@ BatteryHub could not reopen. Please start it manually or repair the installation
 BatteryHub is up to date. = 
 BatteryHub update = 
 BatteryHub will close briefly while the update is installed. = 
+Could not download the update's checksum list. Please try again later. = 
+The update's checksum could not be verified, so it was not installed. Your current version was kept. = 
+Could not create a folder for the update inside BatteryHub's data folder. = 
+The downloaded update archive could not be extracted. Your current version was kept. = 
+The downloaded update archive is empty. Your current version was kept. = 
+The downloaded update archive has an unexpected layout. Your current version was kept. = 
+The downloaded update archive does not contain BatteryHub.exe. Your current version was kept. = 
+This release has no installable portable ZIP yet. Please use Release notes to download it manually. = 
+This release has no installable portable ZIP yet. Open the release page to download it. = 
+The update could not be verified. Please use the release page to download it manually. = 
+The update did not finish. Your current version was kept. You can download the new version from the release page. = 
 Display settings = 
 Connection: {connection} = 
 Last reading: {age} =
