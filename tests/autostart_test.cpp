@@ -71,8 +71,18 @@ int main() {
     assert(autostart::Enabled());
     wchar_t exe[MAX_PATH]{};
     assert(GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe)));
-    assert(ReadLinkTarget(link) == exe);
-    assert(autostart::TargetPath() == exe);  // test exe is not under a Scoop apps folder
+    std::wstring expected = exe;
+    const std::wstring scoopMarker = L"\\scoop\\apps\\batteryhub\\";
+    std::wstring exeText = exe;
+    if (exeText.find(scoopMarker) != std::wstring::npos) {
+        // Scoop layout: the shortcut targets the stable `current` junction, not the versioned folder.
+        size_t slash = exeText.find_last_of(L'\\');
+        std::wstring versionDir = exeText.substr(0, slash);
+        size_t slash2 = versionDir.find_last_of(L'\\');
+        expected = versionDir.substr(0, slash2) + L"\\current\\" + exeText.substr(slash + 1);
+    }
+    assert(ReadLinkTarget(link) == expected);
+    assert(autostart::TargetPath() == expected);
 
     // Turn off: the shortcut is removed.
     assert(autostart::SetEnabled(false));
