@@ -242,8 +242,13 @@ int main() {
     updates::known = {};
     settings::Init(apppaths::DataDir());
     updates::Initialize();
-    assert(updates::known.tag == "batteryhub-v9.8.7");
-    assert(updates::known.page == std::string("https://github.com/") + updates::Repository + "/releases/tag/batteryhub-v9.8.7");
+    if (appversion::official) {
+        assert(updates::known.tag == "batteryhub-v9.8.7");
+        assert(updates::known.page == std::string("https://github.com/") + updates::Repository + "/releases/tag/batteryhub-v9.8.7");
+    } else {
+        // Development builds never offer an update or read the cached release.
+        assert(updates::known.tag.empty());
+    }
     settings::DeleteKeyValue(updates::Cache, L"AvailableVersion");
     updates::known = {};
     updates::Initialize();
