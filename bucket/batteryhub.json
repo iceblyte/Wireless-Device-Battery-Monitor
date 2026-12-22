@@ -1,38 +1,38 @@
 {
-    "version": "1.1.2",
-    "description": "Battery levels of your wireless mouse, headset, keyboard and controller on the Windows taskbar.",
-    "homepage": "https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor",
-    "license": "GPL-3.0-only",
-    "notes": [
-        "Settings are kept in the registry (HKCU\\Software\\WirelessBattery), so they survive updates.",
-        "Update with: scoop update batteryhub. The app's own updater defers to Scoop."
-    ],
-    "architecture": {
-        "64bit": {
-            "url": "https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/releases/download/v1.1.2/BatteryHub-1.1.2-portable.zip",
-            "hash": "d86d41aef9139fc565f318fa42b97748eddd5b494d038dda3dc550037638715c"
-        }
+  "version": "1.1.5",
+  "description": "Battery levels of wireless mice, headsets, keyboards and controllers on the Windows taskbar (portable Windows x64 build).",
+  "homepage": "https://github.com/iceblyte/Wireless-Device-Battery-Monitor",
+  "license": "GPL-3.0-only",
+  "notes": [
+    "Data is stored in the Scoop persist directory: %USERPROFILE%\\scoop\\persist\\batteryhub\\data (or your custom Scoop root).",
+    "Start with Windows is implemented with a Startup folder shortcut (BatteryHub.lnk), not the registry.",
+    "Update with: scoop update batteryhub",
+    "Updates for this installation are managed by Scoop; the built-in updater only points to scoop update batteryhub and does not download updates itself.",
+    "License: GPL-3.0-only. The corresponding source archive is published with the release assets."
+  ],
+  "url": "https://github.com/iceblyte/portable-releases/releases/download/batteryhub-v1.1.5/batteryhub-v1.1.5-windows-x64.zip",
+  "hash": "67453cf211b6ea87cefd6554f9a2f66553fa69999f09dd91f261a77fb8a0428a",
+  "extract_dir": "batteryhub-v1.1.5-windows-x64",
+  "persist": "data",
+  "shortcuts": [
+    [
+      "BatteryHub.exe",
+      "BatteryHub"
+    ]
+  ],
+  "pre_uninstall": [
+    "if (Test-Path -LiteralPath \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\BatteryHub.lnk\") { Remove-Item -LiteralPath \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\BatteryHub.lnk\" -Force }"
+  ],
+  "checkver": {
+    "url": "https://github.com/iceblyte/portable-releases/releases.atom",
+    "regex": "batteryhub-v([\\d.]+)"
+  },
+  "autoupdate": {
+    "url": "https://github.com/iceblyte/portable-releases/releases/download/batteryhub-v$version/batteryhub-v$version-windows-x64.zip",
+    "hash": {
+      "url": "https://github.com/iceblyte/portable-releases/releases/download/batteryhub-v$version/SHA256SUMS.txt",
+      "regex": "([a-fA-F0-9]{64})\\s+$basename"
     },
-    "bin": "BatteryHub.exe",
-    "shortcuts": [
-        [
-            "BatteryHub.exe",
-            "BatteryHub"
-        ]
-    ],
-    "checkver": {
-        "url": "https://git.krisgfx.com/api/v1/repos/krisgfx/Wireless-Device-Battery-Monitor/releases/latest",
-        "jsonpath": "$.tag_name",
-        "regex": "v([\\d.]+)"
-    },
-    "autoupdate": {
-        "architecture": {
-            "64bit": {
-                "url": "https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/releases/download/v$version/BatteryHub-$version-portable.zip"
-            }
-        },
-        "hash": {
-            "url": "$baseurl/SHA256SUMS.txt"
-        }
-    }
+    "extract_dir": "batteryhub-v$version-windows-x64"
+  }
 }
